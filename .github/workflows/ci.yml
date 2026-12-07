@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: equilens-self-hosted-ci
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality (self-hosted Windows)
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 20
+    env:
+      # Use the runner's installed Go and module cache only. Missing modules
+      # fail immediately instead of waiting on proxy/authentication retries.
+      GOTOOLCHAIN: local
+      GOPROXY: off
+      GOSUMDB: off
+      GOFLAGS: -mod=readonly
+      GOCACHE: ${{ runner.temp }}\equilens-go-build-cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify local Go toolchain and dependency cache
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $goVersion = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Go is not installed or is not on PATH.' }
+          if ($goVersion -notmatch '^go(\d+)\.(\d+)') { throw "Cannot parse Go version: $goVersion" }
+          $major = [int]$Matches[1]
+          $minor = [int]$Matches[2]
+          if ($major -lt 1 -or ($major -eq 1 -and $minor -lt 23)) {
+            throw "Go 1.23 or newer is required; runner has $goVersion."
+          }
+          Write-Host "Using $goVersion from the self-hosted runner."
+          go mod download
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Go modules are not cached. Preload dependencies on this runner, then retry; network access is disabled in CI.'
+          }
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          $files = git ls-files '*.go'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $unformatted = @($files | ForEach-Object { gofmt -l $_ } | Where-Object { $_ })
+          if ($unformatted.Count -gt 0) {
+            Write-Error "These Go files need gofmt:`n$($unformatted -join "`n")"
+            exit 1
+          }
+
+      - name: Vet
+        shell: pwsh
+        run: go vet ./...
+
+      - name: Lint with preinstalled golangci-lint
+        shell: pwsh
+        run: |
+          $lint = Get-Command golangci-lint -ErrorAction SilentlyContinue
+          if (-not $lint) {
+            throw 'Install golangci-lint v2 on the self-hosted runner; CI will not download tools.'
+          }
+          $lintVersion = golangci-lint version
+          if ($LASTEXITCODE -ne 0 -or $lintVersion -notmatch '\bversion\s+2\.') {
+            throw "golangci-lint v2 is required; found: $lintVersion"
+          }
+          golangci-lint run --timeout=5m ./...
+
+      - name: Build
+        shell: pwsh
+        run: go build ./...
+
+      - name: Test
+        shell: pwsh
+        run: go test ./...
+
+      - name: Race detector when the runner has CGO and GCC
+        shell: pwsh
+        run: |
+          $cgoEnabled = go env CGO_ENABLED
+          $gcc = Get-Command gcc -ErrorAction SilentlyContinue
+          if ($cgoEnabled -ne '1' -or -not $gcc) {
+            Write-Host 'Skipping race detector: this runner needs CGO_ENABLED=1 and GCC.'
+            exit 0
+          }
+          go test -race ./...
