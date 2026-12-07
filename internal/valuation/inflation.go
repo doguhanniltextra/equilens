@@ -6,7 +6,8 @@ import (
 	"github.com/equilens/equilens/internal/fin"
 )
 
-// ConvertRealToNominal applies the annual Fisher relation:
+// ConvertRealToNominal applies the annual effective-rate Fisher relation. Both
+// inputs are annual effective decimal rates; no continuous compounding is used:
 // (1 + nominal) = (1 + real) × (1 + inflation).
 func ConvertRealToNominal(realRate, inflation float64) (float64, error) {
 	if !finite(realRate) || !finite(inflation) || realRate <= -1 || inflation <= -1 {
@@ -19,7 +20,7 @@ func ConvertRealToNominal(realRate, inflation float64) (float64, error) {
 	return nominal, nil
 }
 
-// ConvertNominalToReal applies the inverse annual Fisher relation.
+// ConvertNominalToReal applies the inverse annual effective-rate Fisher relation.
 func ConvertNominalToReal(nominalRate, inflation float64) (float64, error) {
 	if !finite(nominalRate) || !finite(inflation) || nominalRate <= -1 || inflation <= -1 {
 		return 0, invalidDCF("nominal rate and inflation must be finite and > -1")
@@ -44,7 +45,7 @@ type CurrencyRateConversion struct {
 	Trace             []fin.TraceStep `json:"trace"`
 }
 
-// ConvertNominalCurrencyRate converts an annual nominal rate from a source
+// ConvertNominalCurrencyRate converts an annual effective nominal rate from a source
 // currency to a target currency with (1+rT)=(1+rS)(1+piT)/(1+piS).
 func ConvertNominalCurrencyRate(source, target fin.Currency, rate, sourceInflation, targetInflation float64) (CurrencyRateConversion, error) {
 	if err := source.Validate(); err != nil {
@@ -92,8 +93,14 @@ func ValidateOptionalRateBasis(cashFlowBasis, discountBasis fin.InflationBasis) 
 // InflationConsistencyWarning reports when historical inputs and forecast
 // assumptions use different explicitly identified price bases.
 func InflationConsistencyWarning(history, forecast fin.InflationBasis) *fin.Warning {
-	if history == "" || forecast == "" || history == forecast {
+	if history == "" && forecast == "" || history != "" && forecast != "" && history == forecast {
 		return nil
+	}
+	if history == "" {
+		return &fin.Warning{Code: "historical_inflation_basis_unspecified", Message: "Historical statement inflation basis is unspecified", Severity: fin.SeverityWarn}
+	}
+	if forecast == "" {
+		return &fin.Warning{Code: "forecast_inflation_basis_unspecified", Message: "Forecast inflation basis is unspecified", Severity: fin.SeverityWarn}
 	}
 	return &fin.Warning{Code: "inflation_basis_transition", Message: fmt.Sprintf("Historical basis %q differs from forecast basis %q; confirm historical values were consistently restated", history, forecast), Severity: fin.SeverityWarn}
 }

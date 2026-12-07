@@ -29,9 +29,9 @@ P25/P50/P75 are implied per-share values after the target equity bridge.
 Sensitivity axes retain caller order; cells retain errors as status values.
 Scenario assumptions are applied to deep copies, and weights must sum to one
 within `1e-6`. Monte Carlo uses sorted assumption names, Gaussian-copula
-correlation, fixed 256-draw chunks, and chunk-derived random streams, making
+correlation, fixed-size chunks, and chunk-derived random streams, making
 results independent of worker scheduling. Correlation matrices must be
-Cholesky-factorable; singular matrices are rejected. Rejected draws are
+positive semidefinite; singular matrices are supported by an eigenvalue square-root factor. Rejected draws are
 reported and exceeding the configured limit returns an error without summary
 statistics.
 

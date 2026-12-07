@@ -141,7 +141,16 @@ func CalculateRelativeValuation(in RelativeInputs) (RelativeResult, error) {
 	}
 	out := RelativeResult{Currency: in.Currency, InflationBasis: in.InflationBasis, Results: make([]RelativeMultipleResult, 0, len(in.Multiples))}
 	if in.InflationBasis == "" {
-		out.Warnings = append(out.Warnings, warning("inflation_basis_unspecified", "Target and peer statement bases are unspecified"))
+		out.Warnings = append(out.Warnings, warning("inflation_basis_unspecified", "Target statement basis is unspecified; comparability with peer statements cannot be confirmed"))
+	}
+	peerBases := make(map[fin.InflationBasis]bool)
+	for _, peer := range in.Peers {
+		if peer.InflationBasis != "" && peer.InflationBasis.Validate() == nil {
+			peerBases[peer.InflationBasis] = true
+		}
+	}
+	if len(peerBases) > 1 {
+		out.Warnings = append(out.Warnings, warning("peer_inflation_bases_mixed", "Peer statements use different inflation bases; peer multiples may not be comparable"))
 	}
 	for _, kind := range in.Multiples {
 		if err := kind.Validate(); err != nil {
@@ -211,6 +220,8 @@ func calculateOneMultiple(in RelativeInputs, kind config.MultipleType, stat conf
 		if err != nil {
 			out.Status = "unavailable"
 			out.Reason = err.Error()
+			out.SelectedMultiple = nil
+			out.P25, out.P50, out.P75 = nil, nil, nil
 			return out
 		}
 		out.Regression = &estimate
@@ -224,6 +235,11 @@ func peerMultiple(peer PeerValuationData, kind config.MultipleType, forward bool
 	}
 	if peer.Currency != targetCurrency {
 		return 0, 0, "currency mismatch"
+	}
+	if peer.InflationBasis != "" {
+		if err := peer.InflationBasis.Validate(); err != nil {
+			return 0, 0, "invalid inflation basis"
+		}
 	}
 	if targetBasis != "" && peer.InflationBasis != targetBasis {
 		return 0, 0, "inflation basis mismatch"
@@ -379,6 +395,9 @@ func fitMultipleRegression(x, y []float64, driver string, targetX float64, perSh
 	slope := cov / variance
 	intercept := my - slope*mx
 	pred := intercept + slope*targetX
+	if pred <= 0 {
+		return RegressionEstimate{}, fmt.Errorf("regression predicted multiple must be positive")
+	}
 	ssTot, ssRes := 0.0, 0.0
 	for i := range x {
 		fit := intercept + slope*x[i]

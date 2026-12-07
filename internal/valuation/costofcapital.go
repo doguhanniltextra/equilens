@@ -50,6 +50,7 @@ type CostOfCapitalInputs struct {
 // CostOfCapitalResult exposes computed rates and their deterministic audit trace.
 type CostOfCapitalResult struct {
 	CostOfEquity       float64         `json:"cost_of_equity"`
+	CountryRiskPremium float64         `json:"country_risk_premium"`
 	AfterTaxCostOfDebt float64         `json:"after_tax_cost_of_debt"`
 	DebtWeight         float64         `json:"debt_weight"`
 	EquityWeight       float64         `json:"equity_weight"`
@@ -126,13 +127,14 @@ func CalculateCostOfCapital(in CostOfCapitalInputs) (CostOfCapitalResult, error)
 		}
 	}
 	trace = append(trace,
+		fin.TraceStep{Name: "country_risk_premium", Description: "Separately reported country risk premium included in cost of equity", Formula: "country risk premium input", Value: in.CountryRiskPremium, Unit: "annual decimal"},
 		fin.TraceStep{Name: "cost_of_equity", Description: "CAPM cost of equity including optional premia", Formula: "risk-free + beta × ERP + country premium + size premium", Value: ke, Unit: "annual decimal"},
 		fin.TraceStep{Name: "after_tax_cost_of_debt", Description: "After-tax cost of debt", Formula: "pre-tax cost of debt × (1 - tax rate)", Value: kd, Unit: "annual decimal"},
 		fin.TraceStep{Name: "debt_weight", Description: "Debt share of total capital", Formula: "debt / (debt + equity)", Value: debtWeight, Unit: "weight"},
 		fin.TraceStep{Name: "equity_weight", Description: "Equity share of total capital", Formula: "equity / (debt + equity)", Value: equityWeight, Unit: "weight"},
 		fin.TraceStep{Name: "wacc", Description: "Weighted average cost of capital", Formula: "equity weight × cost of equity + debt weight × after-tax debt cost", Value: wacc, Unit: "annual decimal"},
 	)
-	return CostOfCapitalResult{CostOfEquity: ke, AfterTaxCostOfDebt: kd, DebtWeight: debtWeight, EquityWeight: equityWeight, AdjustedBeta: beta, WACC: wacc, Trace: trace}, nil
+	return CostOfCapitalResult{CostOfEquity: ke, CountryRiskPremium: in.CountryRiskPremium, AfterTaxCostOfDebt: kd, DebtWeight: debtWeight, EquityWeight: equityWeight, AdjustedBeta: beta, WACC: wacc, Trace: trace}, nil
 }
 
 // ValidateTerminalSpread enforces the shared Gordon terminal condition WACC > g.

@@ -1,6 +1,7 @@
 package valuation
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -75,10 +76,12 @@ func BuildFootballField(methods []FootballFieldRange, market *MarketQuote) (Foot
 	}
 	names := make(map[string]bool, len(methods))
 	for i, method := range methods {
-		if strings.TrimSpace(method.Method) == "" || names[method.Method] {
+		methodName := strings.TrimSpace(method.Method)
+		if methodName == "" || names[methodName] {
 			return FootballField{}, invalidDCF("football-field method names must be non-empty and unique")
 		}
-		names[method.Method] = true
+		names[methodName] = true
+		method.Method = methodName
 		if method.Status != "available" && method.Status != "unavailable" && method.Status != "error" {
 			return FootballField{}, invalidDCF(fmt.Sprintf("method %s has invalid status", method.Method))
 		}
@@ -116,6 +119,21 @@ func BuildFootballField(methods []FootballFieldRange, market *MarketQuote) (Foot
 			}
 		}
 		method.Warnings = append([]fin.Warning(nil), method.Warnings...)
+		for wi, w := range method.Warnings {
+			if err := w.Validate(); err != nil {
+				return FootballField{}, fmt.Errorf("method %s warning %d: %w", methodName, wi, err)
+			}
+		}
+		if method.Assumptions != nil {
+			if _, err := json.Marshal(method.Assumptions); err != nil {
+				return FootballField{}, fmt.Errorf("method %s assumptions are not JSON serializable: %w", methodName, err)
+			}
+			assumptions := make(map[string]any, len(method.Assumptions))
+			for key, value := range method.Assumptions {
+				assumptions[key] = value
+			}
+			method.Assumptions = assumptions
+		}
 		if market != nil && method.Status == "available" {
 			comparison := &MarketComparison{MarketPrice: market.Price, BaseValue: *method.Base, Status: "incompatible"}
 			switch {

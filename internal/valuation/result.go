@@ -11,15 +11,15 @@ import (
 // ValuationResult is the common output contract for valuation methods. Values
 // are denominated in Currency; Trace and Warnings retain calculation order.
 type ValuationResult struct {
-	Method          string          `json:"method" yaml:"method"`
-	EnterpriseValue float64         `json:"enterprise_value" yaml:"enterprise_value"`
-	EquityValue     float64         `json:"equity_value" yaml:"equity_value"`
-	PerShare        float64         `json:"per_share" yaml:"per_share"`
-	Currency        fin.Currency    `json:"currency" yaml:"currency"`
+	Method          string             `json:"method" yaml:"method"`
+	EnterpriseValue float64            `json:"enterprise_value" yaml:"enterprise_value"`
+	EquityValue     float64            `json:"equity_value" yaml:"equity_value"`
+	PerShare        float64            `json:"per_share" yaml:"per_share"`
+	Currency        fin.Currency       `json:"currency" yaml:"currency"`
 	InflationBasis  fin.InflationBasis `json:"inflation_basis,omitempty" yaml:"inflation_basis,omitempty"`
-	Assumptions     map[string]any  `json:"assumptions,omitempty" yaml:"assumptions,omitempty"`
-	Trace           []fin.TraceStep `json:"trace" yaml:"trace"`
-	Warnings        []fin.Warning   `json:"warnings,omitempty" yaml:"warnings,omitempty"`
+	Assumptions     map[string]any     `json:"assumptions,omitempty" yaml:"assumptions,omitempty"`
+	Trace           []fin.TraceStep    `json:"trace" yaml:"trace"`
+	Warnings        []fin.Warning      `json:"warnings,omitempty" yaml:"warnings,omitempty"`
 }
 
 // Validate checks required identity, finite outputs and ordered trace/warning
@@ -30,6 +30,11 @@ func (r ValuationResult) Validate() error {
 	}
 	if err := r.Currency.Validate(); err != nil {
 		return err
+	}
+	if r.InflationBasis != "" {
+		if err := r.InflationBasis.Validate(); err != nil {
+			return err
+		}
 	}
 	for _, field := range []struct {
 		name  string

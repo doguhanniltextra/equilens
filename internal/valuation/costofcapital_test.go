@@ -16,10 +16,10 @@ func TestCalculateCostOfCapitalManual(t *testing.T) {
 	}
 	// Ke = .04 + 1.2*.06 + .01 + .005 = .127; Kd after tax = .06.
 	// WACC = .7*.127 + .3*.06 = .1069.
-	if math.Abs(got.CostOfEquity-.127) > 1e-12 || math.Abs(got.AfterTaxCostOfDebt-.06) > 1e-12 || math.Abs(got.WACC-.1069) > 1e-12 {
+	if math.Abs(got.CostOfEquity-.127) > 1e-12 || got.CountryRiskPremium != .01 || math.Abs(got.AfterTaxCostOfDebt-.06) > 1e-12 || math.Abs(got.WACC-.1069) > 1e-12 {
 		t.Fatalf("unexpected result: %+v", got)
 	}
-	if len(got.Trace) != 6 || got.Trace[len(got.Trace)-1].Name != "wacc" {
+	if len(got.Trace) != 7 || got.Trace[1].Name != "country_risk_premium" || got.Trace[len(got.Trace)-1].Name != "wacc" {
 		t.Fatalf("trace order: %+v", got.Trace)
 	}
 }
