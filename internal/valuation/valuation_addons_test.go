@@ -90,6 +90,17 @@ func TestSensitivityScenarioAndMonteCarloDeterminism(t *testing.T) {
 			t.Fatalf("worker-dependent sample %d", i)
 		}
 	}
+	summary1, err := CalculateMonteCarloDCF(context.Background(), MonteCarloInputs{DCF: dcf, Config: cfg, Seed: 42, Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary4, err := CalculateMonteCarloDCF(context.Background(), MonteCarloInputs{DCF: dcf, Config: cfg, Seed: 42, Workers: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary1.Summary != summary4.Summary || summary1.Samples != nil || summary4.Samples != nil || summary1.Summary.QuantileMethod != "histogram" {
+		t.Fatalf("summary-only results differ by worker count or retain paths: %v vs %v", summary1.Summary, summary4.Summary)
+	}
 	if _, err := CalculateMonteCarloDCF(context.Background(), MonteCarloInputs{DCF: dcf, Config: config.MonteCarloValuationConfig{Simulations: 1, Distributions: map[string]config.DistributionSpec{"wacc": {Dist: "unknown"}}}}); err == nil {
 		t.Fatal("expected unsupported distribution error")
 	}

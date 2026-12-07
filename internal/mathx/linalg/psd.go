@@ -5,6 +5,35 @@ import (
 	"math"
 )
 
+// PSDSquareRoot returns a factor B such that B*B^T equals a within numerical
+// tolerance. Unlike Cholesky it accepts singular positive-semidefinite matrices.
+// Eigenvalues in [-DefaultPSDTol, 0) are treated as roundoff and clipped to 0;
+// materially negative eigenvalues are rejected without modifying the input.
+func PSDSquareRoot(a Matrix) (Matrix, error) {
+	sym, err := Symmetrize(a, DefaultSymmetryTol)
+	if err != nil {
+		return Matrix{}, err
+	}
+	eigenvalues, eigenvectors := jacobiEigenSymmetric(sym)
+	n := sym.rows
+	for i, value := range eigenvalues {
+		if !isFinite(value) || value < -DefaultPSDTol {
+			return Matrix{}, fmt.Errorf("%w: eigenvalue %d is %g", ErrNotPositiveDefinite, i, value)
+		}
+	}
+	factor := Matrix{rows: n, cols: n, data: make([]float64, n*n)}
+	for row := 0; row < n; row++ {
+		for col := 0; col < n; col++ {
+			eigenvalue := eigenvalues[col]
+			if eigenvalue < 0 {
+				eigenvalue = 0
+			}
+			factor.data[row*n+col] = eigenvectors.data[row*n+col] * math.Sqrt(eigenvalue)
+		}
+	}
+	return factor, nil
+}
+
 // PSDRepairResult describes the outcome of RepairPSD, making any matrix
 // modification explicit so callers can log or emit domain warnings.
 type PSDRepairResult struct {

@@ -1,21 +1,17 @@
 package valuation
 
 import (
-	"context"
 	"fmt"
 	"math"
-	"sort"
 
 	"github.com/equilens/equilens/internal/config"
 	"github.com/equilens/equilens/internal/mathx/dist"
-	"github.com/equilens/equilens/internal/mathx/linalg"
-	"github.com/equilens/equilens/internal/mathx/parallel"
-	"github.com/equilens/equilens/internal/mathx/rng"
 	"github.com/equilens/equilens/internal/mathx/stats"
 )
 
 const (
-	monteCarloChunkSize     = 256
+	monteCarloChunkSize     = 4096
+	monteCarloHistogramBins = 8192
 	MaxValuationSimulations = 1_000_000
 )
 
@@ -44,6 +40,8 @@ type MonteCarloSummary struct {
 	P75                    float64  `json:"p75"`
 	P95                    float64  `json:"p95"`
 	ProbabilityAboveMarket *float64 `json:"probability_above_market,omitempty"`
+	QuantileMethod         string   `json:"quantile_method"`
+	QuantileErrorBound     float64  `json:"quantile_error_bound"`
 }
 
 // MonteCarloResult reports valid and rejected draws, stable assumptions order,
@@ -66,170 +64,10 @@ type RejectionCount struct {
 	Count  int    `json:"count"`
 }
 type monteCarloChunk struct {
-	Values  []float64
-	Reasons map[string]int
-}
-
-// CalculateMonteCarloDCF samples configured assumptions through a Gaussian
-// copula, evaluates DCF draws in deterministic fixed chunks, and calculates
-// exact quantiles from the bounded valid-value sample. Invalid draws are counted;
-// exceeding MaxRejectionRate returns an error without a misleading summary.
-func CalculateMonteCarloDCF(ctx context.Context, in MonteCarloInputs) (MonteCarloResult, error) {
-	if err := validateDCFInputs(in.DCF); err != nil {
-		return MonteCarloResult{}, err
-	}
-	n := in.Config.Simulations
-	if n < 1 || n > MaxValuationSimulations {
-		return MonteCarloResult{}, invalidDCF(fmt.Sprintf("simulations must be in [1,%d]", MaxValuationSimulations))
-	}
-	if len(in.Config.Distributions) == 0 {
-		return MonteCarloResult{}, invalidDCF("at least one Monte Carlo distribution is required")
-	}
-	if in.MarketPrice != nil && (!finite(*in.MarketPrice) || *in.MarketPrice < 0) {
-		return MonteCarloResult{}, invalidDCF("market price must be finite and non-negative")
-	}
-	maxReject := in.Config.MaxRejectionRate
-	if maxReject == 0 {
-		maxReject = .05
-	}
-	if !finite(maxReject) || maxReject < 0 || maxReject >= 1 {
-		return MonteCarloResult{}, invalidDCF("maximum rejection rate must be in [0,1)")
-	}
-	names := make([]string, 0, len(in.Config.Distributions))
-	for name := range in.Config.Distributions {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if err := validateAssumptionName(name, in.DCF); err != nil {
-			return MonteCarloResult{}, err
-		}
-		if err := validateDistribution(in.Config.Distributions[name]); err != nil {
-			return MonteCarloResult{}, fmt.Errorf("distribution %s: %w", name, err)
-		}
-	}
-	lower, err := correlationCholesky(names, in.Config.Correlations)
-	if err != nil {
-		return MonteCarloResult{}, err
-	}
-	normal, _ := dist.NewNormal(0, 1)
-	chunks, chunkErrs, err := parallel.MapChunks(ctx, n, monteCarloChunkSize, in.Workers, in.Seed, false, func(ctx context.Context, chunk parallel.Chunk, stream *rng.Stream) (monteCarloChunk, error) {
-		out := monteCarloChunk{Values: make([]float64, 0, chunk.End-chunk.Start), Reasons: make(map[string]int)}
-		for sim := chunk.Start; sim < chunk.End; sim++ {
-			if sim&31 == 0 {
-				select {
-				case <-ctx.Done():
-					return monteCarloChunk{}, ctx.Err()
-				default:
-				}
-			}
-			z := make([]float64, len(names))
-			for i := range z {
-				z[i] = stream.NormFloat64()
-			}
-			correlated := make([]float64, len(names))
-			for i := range names {
-				for j := 0; j <= i; j++ {
-					a, _ := lower.At(i, j)
-					correlated[i] += a * z[j]
-				}
-			}
-			draw := cloneDCFInputs(in.DCF)
-			invalid := false
-			for i, name := range names {
-				u, _ := normal.CDF(correlated[i])
-				u = clampUnit(u)
-				value, e := sampleConfigured(in.Config.Distributions[name], u)
-				if e != nil {
-					out.Reasons["distribution_error"]++
-					invalid = true
-					break
-				}
-				if e = setAssumption(&draw, name, value); e != nil {
-					out.Reasons["invalid_assumption"]++
-					invalid = true
-					break
-				}
-			}
-			if invalid {
-				continue
-			}
-			if usesGordon(draw.Config.Terminal.Method) {
-				rate := draw.DiscountRate
-				if draw.CashFlow == CashFlowFCFE {
-					rate = draw.CostOfEquity
-				}
-				if rate <= draw.Config.Terminal.Growth {
-					out.Reasons["wacc_not_above_growth"]++
-					continue
-				}
-			}
-			value, e := CalculateDCF(draw)
-			if e != nil {
-				out.Reasons["invalid_dcf_draw"]++
-				continue
-			}
-			out.Values = append(out.Values, value.Valuation.PerShare)
-		}
-		return out, nil
-	})
-	if err != nil {
-		return MonteCarloResult{}, err
-	}
-	if len(chunkErrs) > 0 {
-		return MonteCarloResult{}, parallel.BatchError{Items: chunkErrs}
-	}
-	values := make([]float64, 0, n)
-	reasons := make(map[string]int)
-	rejected := 0
-	for _, chunk := range chunks {
-		values = append(values, chunk.Values...)
-		for reason, count := range chunk.Reasons {
-			reasons[reason] += count
-			rejected += count
-		}
-	}
-	rate := float64(rejected) / float64(n)
-	if rate > maxReject {
-		return MonteCarloResult{}, invalidDCF(fmt.Sprintf("rejected %d/%d draws (%.4f), exceeding allowed %.4f", rejected, n, rate, maxReject))
-	}
-	if len(values) == 0 {
-		return MonteCarloResult{}, invalidDCF("all Monte Carlo draws were rejected")
-	}
-	mean, err := stats.Mean(values)
-	if err != nil {
-		return MonteCarloResult{}, err
-	}
-	sd := 0.0
-	if len(values) > 1 {
-		sd, err = stats.SampleStdDev(values)
-		if err != nil {
-			return MonteCarloResult{}, err
-		}
-	}
-	quant := func(p float64) float64 { v, _ := stats.Quantile(values, p); return v }
-	summary := MonteCarloSummary{Count: len(values), Mean: mean, Median: quant(.5), StdDev: sd, P5: quant(.05), P25: quant(.25), P50: quant(.5), P75: quant(.75), P95: quant(.95)}
-	if in.MarketPrice != nil {
-		above := 0
-		for _, v := range values {
-			if v > *in.MarketPrice {
-				above++
-			}
-		}
-		p := float64(above) / float64(len(values))
-		summary.ProbabilityAboveMarket = &p
-	}
-	reasonList := make([]RejectionCount, 0, len(reasons))
-	for _, reason := range []string{"wacc_not_above_growth", "invalid_assumption", "invalid_dcf_draw", "distribution_error"} {
-		if reasons[reason] > 0 {
-			reasonList = append(reasonList, RejectionCount{Reason: reason, Count: reasons[reason]})
-		}
-	}
-	result := MonteCarloResult{Summary: summary, Simulations: n, Rejected: rejected, RejectionRate: rate, RejectionReasons: reasonList, Assumptions: names, Seed: in.Seed, Workers: in.Workers}
-	if in.RetainSamples {
-		result.Samples = append([]float64(nil), values...)
-	}
-	return result, nil
+	Values      []float64
+	Stats       stats.Welford
+	Reasons     map[string]int
+	AboveMarket int
 }
 
 func validateAssumptionName(name string, in DCFInputs) error {
@@ -276,9 +114,15 @@ func validateDistribution(s config.DistributionSpec) error {
 		if !finitePtr(s.Mean) || !finitePtr(s.SD) || *s.Mean <= 0 || *s.SD <= 0 {
 			return invalidDCF("lognormal requires positive arithmetic mean and sd")
 		}
+		if _, _, err := lognormalParams(*s.Mean, *s.SD); err != nil {
+			return err
+		}
 	case config.DistBeta:
 		if !finitePtr(s.Alpha) || !finitePtr(s.Beta) || *s.Alpha <= 0 || *s.Beta <= 0 {
 			return invalidDCF("beta requires positive alpha and beta")
+		}
+		if !finite(*s.Alpha+*s.Beta) || !finite(lgamma(*s.Alpha)) || !finite(lgamma(*s.Beta)) || !finite(lgamma(*s.Alpha+*s.Beta)) {
+			return invalidDCF("beta shape parameters are too large for stable evaluation")
 		}
 		if (s.Min == nil) != (s.Max == nil) {
 			return invalidDCF("beta support requires both min and max")
@@ -288,38 +132,6 @@ func validateDistribution(s config.DistributionSpec) error {
 		}
 	}
 	return nil
-}
-func correlationCholesky(names []string, pairs []config.CorrelationPair) (linalg.Matrix, error) {
-	n := len(names)
-	data := make([]float64, n*n)
-	for i := 0; i < n; i++ {
-		data[i*n+i] = 1
-	}
-	index := make(map[string]int, n)
-	for i, name := range names {
-		index[name] = i
-	}
-	seen := make(map[[2]int]bool)
-	for _, p := range pairs {
-		i, okA := index[p.A]
-		j, okB := index[p.B]
-		if !okA || !okB || i == j || !finite(p.Rho) || p.Rho < -1 || p.Rho > 1 {
-			return linalg.Matrix{}, invalidDCF("correlation pair must reference two distinct configured assumptions with rho in [-1,1]")
-		}
-		key := [2]int{i, j}
-		reverse := [2]int{j, i}
-		if seen[key] || seen[reverse] {
-			return linalg.Matrix{}, invalidDCF("duplicate correlation pair")
-		}
-		seen[key] = true
-		data[i*n+j] = p.Rho
-		data[j*n+i] = p.Rho
-	}
-	matrix, err := linalg.NewMatrix(n, n, data)
-	if err != nil {
-		return linalg.Matrix{}, err
-	}
-	return linalg.Cholesky(matrix)
 }
 func sampleConfigured(s config.DistributionSpec, u float64) (float64, error) {
 	switch s.Dist {
@@ -341,9 +153,10 @@ func sampleConfigured(s config.DistributionSpec, u float64) (float64, error) {
 		}
 		return b - math.Sqrt((1-u)*(b-a)*(b-c)), nil
 	case config.DistLognormal:
-		variance := math.Log1p((*s.SD / *s.Mean) * (*s.SD / *s.Mean))
-		sigma := math.Sqrt(variance)
-		mu := math.Log(*s.Mean) - variance/2
+		mu, sigma, err := lognormalParams(*s.Mean, *s.SD)
+		if err != nil {
+			return 0, err
+		}
 		n, _ := dist.NewNormal(mu, sigma)
 		z, err := n.InvCDF(u)
 		return math.Exp(z), err
@@ -357,6 +170,23 @@ func sampleConfigured(s config.DistributionSpec, u float64) (float64, error) {
 	default:
 		return 0, fmt.Errorf("unsupported distribution %q", s.Dist)
 	}
+}
+
+// lognormalParams converts arithmetic mean and standard deviation into the
+// underlying normal parameters without overflowing the coefficient of variation.
+func lognormalParams(mean, sd float64) (mu, sigma float64, err error) {
+	logCV := math.Log(sd) - math.Log(mean)
+	logVariance := 2 * logCV
+	variance := logVariance
+	if logVariance < 700 {
+		variance = math.Log1p(math.Exp(logVariance))
+	}
+	sigma = math.Sqrt(variance)
+	mu = math.Log(mean) - variance/2
+	if !finite(mu) || !finite(sigma) || sigma <= 0 {
+		return 0, 0, invalidDCF("lognormal parameters are outside the stable numeric range")
+	}
+	return mu, sigma, nil
 }
 func betaQuantile(p, a, b float64) (float64, error) {
 	lo, hi := 0.0, 1.0

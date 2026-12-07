@@ -135,6 +135,38 @@ func TestRepairPSDAndShrink(t *testing.T) {
 	}
 }
 
+func TestPSDSquareRootSupportsSingularCorrelation(t *testing.T) {
+	a, err := linalg.NewMatrix(2, 2, []float64{1, 1, 1, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	factor, err := linalg.PSDSquareRoot(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 2; j++ {
+			sum := 0.0
+			for k := 0; k < 2; k++ {
+				x, _ := factor.At(i, k)
+				y, _ := factor.At(j, k)
+				sum += x * y
+			}
+			want, _ := a.At(i, j)
+			if math.Abs(sum-want) > 1e-10 {
+				t.Fatalf("factor covariance [%d,%d]=%g want %g", i, j, sum, want)
+			}
+		}
+	}
+	bad, err := linalg.NewMatrix(2, 2, []float64{1, 2, 2, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := linalg.PSDSquareRoot(bad); err == nil {
+		t.Fatal("expected non-PSD rejection")
+	}
+}
+
 func TestCovarianceCorrelationAndQuadraticForm(t *testing.T) {
 	t.Parallel()
 

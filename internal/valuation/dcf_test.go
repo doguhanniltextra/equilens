@@ -39,6 +39,29 @@ func TestCalculateDCFClosedFormGordonAndBridge(t *testing.T) {
 	}
 }
 
+func TestInternalTraceFreeDCFMatchesPublicValuation(t *testing.T) {
+	in := testDCFInputs()
+	in.Config.Terminal.Method = config.TerminalBoth
+	in.Config.Terminal.ExitMultiple = 7
+	public, err := CalculateDCF(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fast, err := calculateDCF(in, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if public.Valuation.PerShare != fast.Valuation.PerShare || public.Valuation.EquityValue != fast.Valuation.EquityValue || public.TerminalValue != fast.TerminalValue {
+		t.Fatalf("trace-free path changed valuation: public=%+v fast=%+v", public, fast)
+	}
+	if len(public.Valuation.Trace) == 0 || public.Alternative == nil || len(public.Alternative.Result.Trace) == 0 {
+		t.Fatal("public calculation lost audit traces")
+	}
+	if len(fast.Valuation.Trace) != 0 || fast.Alternative == nil || len(fast.Alternative.Result.Trace) != 0 {
+		t.Fatalf("internal summary path retained trace allocations: %+v", fast)
+	}
+}
+
 func TestCalculateDCFMidYearFadeAndExitMultiple(t *testing.T) {
 	cfg := config.DCFConfig{ForecastYears: 1, FadeYears: 1, MidYearConvention: true, Drivers: config.DriversConfig{RevenueGrowth: scalar(.2), EBITMargin: scalar(.2), CapexToSales: scalar(0), NWCToSales: scalar(0)}, Terminal: config.TerminalConfig{Method: config.TerminalExitMultiple, ExitMultiple: 5}}
 	got, err := CalculateDCF(DCFInputs{Config: cfg, CashFlow: CashFlowFCFF, Currency: "USD", BaseRevenue: 100, TaxRate: 0, DiscountRate: .1, DilutedShares: 1})

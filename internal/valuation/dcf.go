@@ -104,6 +104,12 @@ type DCFResult struct {
 // With Terminal.Method "both", Gordon is the primary result and exit multiple
 // is reported as Alternative. FCFE supports Gordon terminal value only.
 func CalculateDCF(in DCFInputs) (DCFResult, error) {
+	return calculateDCF(in, true)
+}
+
+// calculateDCF optionally skips the audit trace for internal Monte Carlo draws.
+// Public calculations always use CalculateDCF and retain their full trace.
+func calculateDCF(in DCFInputs, includeTrace bool) (DCFResult, error) {
 	if err := validateDCFInputs(in); err != nil {
 		return DCFResult{}, err
 	}
@@ -173,7 +179,10 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 	}
 
 	forecast := make([]DCFYear, totalYears)
-	trace := make([]fin.TraceStep, 0, totalYears*10+8)
+	var trace []fin.TraceStep
+	if includeTrace {
+		trace = make([]fin.TraceStep, 0, totalYears*10+8)
+	}
 	previousRevenue, previousNWC := in.BaseRevenue, in.BaseRevenue**in.BaseNWCToSales
 	for i := 0; i < totalYears; i++ {
 		revenue := previousRevenue * (1 + growth[i])
@@ -206,17 +215,19 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 			}
 		}
 		forecast[i] = DCFYear{Year: i + 1, Phase: phase, Revenue: revenue, RevenueGrowth: growth[i], EBIT: ebit, DandA: da, EBITDA: ebitda, CapEx: capex, ChangeNWC: deltaNWC, FCFF: fcff, Interest: interest, NetBorrowing: borrowing, FCFE: fcfe, DiscountExponent: exponent, PresentValue: pv}
-		trace = append(trace,
-			traceValue(fmt.Sprintf("year_%d_revenue", i+1), "Forecast revenue", "prior revenue × (1 + growth)", revenue, in.Currency),
-			traceValue(fmt.Sprintf("year_%d_ebit", i+1), "Forecast EBIT", "revenue × EBIT margin", ebit, in.Currency),
-			traceValue(fmt.Sprintf("year_%d_d_and_a", i+1), "Forecast depreciation and amortization", "revenue × D&A / sales", da, in.Currency),
-			traceValue(fmt.Sprintf("year_%d_capex", i+1), "Forecast capital expenditure", "revenue × capex / sales", capex, in.Currency),
-			traceValue(fmt.Sprintf("year_%d_change_nwc", i+1), "Forecast change in net working capital", "current NWC - previous NWC", deltaNWC, in.Currency),
-			traceValue(fmt.Sprintf("year_%d_fcff", i+1), "Forecast free cash flow to firm", "EBIT × (1 - tax) + D&A - capex - change NWC", fcff, in.Currency),
-			traceValue(fmt.Sprintf("year_%d_fcfe", i+1), "Forecast free cash flow to equity", "FCFF - interest × (1 - tax) + net borrowing", fcfe, in.Currency),
-			fin.TraceStep{Name: fmt.Sprintf("year_%d_discount_exponent", i+1), Description: "Discount exponent for forecast period", Formula: "t (annual) or t - 0.5 (mid-year)", Value: exponent, Unit: "years"},
-			traceValue(fmt.Sprintf("year_%d_present_value", i+1), "Present value of selected cash flow", "cash flow / (1 + discount rate)^exponent", pv, in.Currency),
-		)
+		if includeTrace {
+			trace = append(trace,
+				traceValue(fmt.Sprintf("year_%d_revenue", i+1), "Forecast revenue", "prior revenue × (1 + growth)", revenue, in.Currency),
+				traceValue(fmt.Sprintf("year_%d_ebit", i+1), "Forecast EBIT", "revenue × EBIT margin", ebit, in.Currency),
+				traceValue(fmt.Sprintf("year_%d_d_and_a", i+1), "Forecast depreciation and amortization", "revenue × D&A / sales", da, in.Currency),
+				traceValue(fmt.Sprintf("year_%d_capex", i+1), "Forecast capital expenditure", "revenue × capex / sales", capex, in.Currency),
+				traceValue(fmt.Sprintf("year_%d_change_nwc", i+1), "Forecast change in net working capital", "current NWC - previous NWC", deltaNWC, in.Currency),
+				traceValue(fmt.Sprintf("year_%d_fcff", i+1), "Forecast free cash flow to firm", "EBIT × (1 - tax) + D&A - capex - change NWC", fcff, in.Currency),
+				traceValue(fmt.Sprintf("year_%d_fcfe", i+1), "Forecast free cash flow to equity", "FCFF - interest × (1 - tax) + net borrowing", fcfe, in.Currency),
+				fin.TraceStep{Name: fmt.Sprintf("year_%d_discount_exponent", i+1), Description: "Discount exponent for forecast period", Formula: "t (annual) or t - 0.5 (mid-year)", Value: exponent, Unit: "years"},
+				traceValue(fmt.Sprintf("year_%d_present_value", i+1), "Present value of selected cash flow", "cash flow / (1 + discount rate)^exponent", pv, in.Currency),
+			)
+		}
 		previousRevenue, previousNWC = revenue, nwc
 	}
 
@@ -237,8 +248,11 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 	if !finite(terminal) || !finite(pvTerminal) {
 		return DCFResult{}, invalidDCF("terminal value or present value is not finite")
 	}
-	trace = append(trace, fin.TraceStep{Name: "terminal_value", Description: "Terminal value at the end of the explicit and fade period", Formula: terminalFormula(in), Value: terminal, Unit: string(in.Currency)}, fin.TraceStep{Name: "terminal_discount_exponent", Description: "Discount exponent applied to terminal value", Formula: "N (annual) or N - 0.5 (mid-year)", Value: terminalExponent, Unit: "years"}, traceValue("present_value_of_terminal", "Present value of terminal value", "terminal value / (1 + discount rate)^exponent", pvTerminal, in.Currency))
-	forecastTrace := append([]fin.TraceStep(nil), trace[:len(trace)-3]...)
+	var forecastTrace []fin.TraceStep
+	if includeTrace {
+		trace = append(trace, fin.TraceStep{Name: "terminal_value", Description: "Terminal value at the end of the explicit and fade period", Formula: terminalFormula(in), Value: terminal, Unit: string(in.Currency)}, fin.TraceStep{Name: "terminal_discount_exponent", Description: "Discount exponent applied to terminal value", Formula: "N (annual) or N - 0.5 (mid-year)", Value: terminalExponent, Unit: "years"}, traceValue("present_value_of_terminal", "Present value of terminal value", "terminal value / (1 + discount rate)^exponent", pvTerminal, in.Currency))
+		forecastTrace = append([]fin.TraceStep(nil), trace[:len(trace)-3]...)
+	}
 
 	operatingPV := sumPV(forecast)
 	enterpriseValue, equityValue := 0.0, 0.0
@@ -252,19 +266,23 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 	if !finite(operatingPV) || !finite(enterpriseValue) || !finite(equityValue) || !finite(perShare) {
 		return DCFResult{}, invalidDCF("valuation output is not finite")
 	}
-	if in.CashFlow == CashFlowFCFF {
+	if in.CashFlow == CashFlowFCFF && includeTrace {
 		trace = append(trace, traceValue("enterprise_value", "Present value of operating cash flows and terminal value", "PV of forecast FCFF + PV of terminal value", enterpriseValue, in.Currency))
 		trace = appendEquityBridgeTrace(trace, in, equityValue)
-	} else {
+	} else if in.CashFlow == CashFlowFCFE && includeTrace {
 		trace = append(trace, traceValue("equity_value", "Present value of equity cash flows", "PV of forecast FCFE + PV of terminal value", equityValue, in.Currency))
 	}
-	trace = append(trace, fin.TraceStep{Name: "diluted_shares", Description: "Diluted shares used for per-share value", Formula: "diluted share count", Value: in.DilutedShares, Unit: "shares"}, fin.TraceStep{Name: "per_share_value", Description: "Equity value per diluted share", Formula: "equity value / diluted shares", Value: perShare, Unit: string(in.Currency) + "/share"})
+	if includeTrace {
+		trace = append(trace, fin.TraceStep{Name: "diluted_shares", Description: "Diluted shares used for per-share value", Formula: "diluted share count", Value: in.DilutedShares, Unit: "shares"}, fin.TraceStep{Name: "per_share_value", Description: "Equity value per diluted share", Formula: "equity value / diluted shares", Value: perShare, Unit: string(in.Currency) + "/share"})
+	}
 	result := ValuationResult{Method: "dcf_" + string(in.CashFlow), EnterpriseValue: enterpriseValue, EquityValue: equityValue, PerShare: perShare, Currency: in.Currency, InflationBasis: in.CashFlowBasis, Assumptions: map[string]any{"cash_flow": string(in.CashFlow), "discount_rate": discountRateFor(in), "tax_rate": in.TaxRate, "terminal_method": string(cfg.Terminal.Method), "terminal_growth": terminalGrowth, "forecast_years": forecastYears, "fade_years": cfg.FadeYears, "mid_year_convention": cfg.MidYearConvention}, Trace: trace}
 	out := DCFResult{Valuation: result, Forecast: forecast, TerminalValue: terminal, PresentValueOfTerminal: pvTerminal}
 	if in.CashFlow == CashFlowFCFF && enterpriseValue > 0 {
 		share := pvTerminal / enterpriseValue
 		out.TerminalValueShare = &share
-		out.Valuation.Trace = append(out.Valuation.Trace, fin.TraceStep{Name: "terminal_value_share", Description: "Present value of terminal value as a share of enterprise value", Formula: "PV terminal value / enterprise value", Value: share, Unit: "fraction"})
+		if includeTrace {
+			out.Valuation.Trace = append(out.Valuation.Trace, fin.TraceStep{Name: "terminal_value_share", Description: "Present value of terminal value as a share of enterprise value", Formula: "PV terminal value / enterprise value", Value: share, Unit: "fraction"})
+		}
 		if share > .75 {
 			out.Valuation.Warnings = append(out.Valuation.Warnings, warning("terminal_value_concentration", "Present value of terminal value exceeds 75% of enterprise value"))
 		}
@@ -273,7 +291,9 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 		multiple := terminal / last.EBITDA
 		if finite(multiple) {
 			out.ImpliedExitMultiple = &multiple
-			out.Valuation.Trace = append(out.Valuation.Trace, fin.TraceStep{Name: "implied_exit_multiple", Description: "Exit multiple implied by Gordon terminal value", Formula: "Gordon terminal value / terminal EBITDA", Value: multiple, Unit: "multiple"})
+			if includeTrace {
+				out.Valuation.Trace = append(out.Valuation.Trace, fin.TraceStep{Name: "implied_exit_multiple", Description: "Exit multiple implied by Gordon terminal value", Formula: "Gordon terminal value / terminal EBITDA", Value: multiple, Unit: "multiple"})
+			}
 		}
 	}
 	if in.LongRunGDPGrowth != nil && terminalGrowth > *in.LongRunGDPGrowth {
@@ -310,10 +330,13 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 		if !finite(altPV) || !finite(altEV) || !finite(altEquity) || !finite(altPerShare) {
 			return DCFResult{}, invalidDCF("exit-multiple valuation output is not finite")
 		}
-		altTrace := append([]fin.TraceStep(nil), forecastTrace...)
-		altTrace = append(altTrace, fin.TraceStep{Name: "terminal_value", Description: "Exit-multiple terminal value", Formula: "terminal EBITDA × exit multiple", Value: altTV, Unit: string(in.Currency)}, fin.TraceStep{Name: "terminal_discount_exponent", Description: "Discount exponent applied to terminal value", Formula: "N (annual) or N - 0.5 (mid-year)", Value: terminalExponent, Unit: "years"}, traceValue("present_value_of_terminal", "Present value of exit-multiple terminal value", "terminal value / (1 + WACC)^exponent", altPV, in.Currency), traceValue("enterprise_value", "Present value of operating cash flows and terminal value", "PV of forecast FCFF + PV of terminal value", altEV, in.Currency))
-		altTrace = appendEquityBridgeTrace(altTrace, in, altEquity)
-		altTrace = append(altTrace, fin.TraceStep{Name: "diluted_shares", Description: "Diluted shares used for per-share value", Formula: "diluted share count", Value: in.DilutedShares, Unit: "shares"}, fin.TraceStep{Name: "per_share_value", Description: "Equity value per diluted share", Formula: "equity value / diluted shares", Value: altPerShare, Unit: string(in.Currency) + "/share"})
+		var altTrace []fin.TraceStep
+		if includeTrace {
+			altTrace = append([]fin.TraceStep(nil), forecastTrace...)
+			altTrace = append(altTrace, fin.TraceStep{Name: "terminal_value", Description: "Exit-multiple terminal value", Formula: "terminal EBITDA × exit multiple", Value: altTV, Unit: string(in.Currency)}, fin.TraceStep{Name: "terminal_discount_exponent", Description: "Discount exponent applied to terminal value", Formula: "N (annual) or N - 0.5 (mid-year)", Value: terminalExponent, Unit: "years"}, traceValue("present_value_of_terminal", "Present value of exit-multiple terminal value", "terminal value / (1 + WACC)^exponent", altPV, in.Currency), traceValue("enterprise_value", "Present value of operating cash flows and terminal value", "PV of forecast FCFF + PV of terminal value", altEV, in.Currency))
+			altTrace = appendEquityBridgeTrace(altTrace, in, altEquity)
+			altTrace = append(altTrace, fin.TraceStep{Name: "diluted_shares", Description: "Diluted shares used for per-share value", Formula: "diluted share count", Value: in.DilutedShares, Unit: "shares"}, fin.TraceStep{Name: "per_share_value", Description: "Equity value per diluted share", Formula: "equity value / diluted shares", Value: altPerShare, Unit: string(in.Currency) + "/share"})
+		}
 		alt := ValuationResult{Method: "dcf_fcff_exit_multiple", EnterpriseValue: altEV, EquityValue: altEquity, PerShare: altPerShare, Currency: in.Currency, Trace: altTrace}
 		if err := alt.Validate(); err != nil {
 			return DCFResult{}, err
@@ -331,7 +354,9 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 			implied := (exitTV*in.DiscountRate - last.FCFF) / (exitTV + last.FCFF)
 			if finite(implied) {
 				out.ImpliedTerminalGrowth = &implied
-				out.Valuation.Trace = append(out.Valuation.Trace, fin.TraceStep{Name: "implied_terminal_growth", Description: "Perpetual growth implied by exit-multiple terminal value", Formula: "(TV × discount rate - terminal FCFF) / (TV + terminal FCFF)", Value: implied, Unit: "annual decimal"})
+				if includeTrace {
+					out.Valuation.Trace = append(out.Valuation.Trace, fin.TraceStep{Name: "implied_terminal_growth", Description: "Perpetual growth implied by exit-multiple terminal value", Formula: "(TV × discount rate - terminal FCFF) / (TV + terminal FCFF)", Value: implied, Unit: "annual decimal"})
+				}
 			}
 		}
 	}
@@ -345,7 +370,14 @@ func validateDCFInputs(in DCFInputs) error {
 	if err := in.Currency.Validate(); err != nil {
 		return err
 	}
-	if err := ValidateOptionalRateBasis(in.CashFlowBasis, in.DiscountBasis); err != nil { return err }
+	if err := ValidateOptionalRateBasis(in.CashFlowBasis, in.DiscountBasis); err != nil {
+		return err
+	}
+	if in.HistoricalBasis != "" {
+		if err := in.HistoricalBasis.Validate(); err != nil {
+			return err
+		}
+	}
 	for _, field := range []struct {
 		name  string
 		value float64
