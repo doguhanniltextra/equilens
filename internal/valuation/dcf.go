@@ -28,6 +28,9 @@ type DCFInputs struct {
 	Config                     config.DCFConfig
 	CashFlow                   CashFlowType
 	Currency                   fin.Currency
+	CashFlowBasis              fin.InflationBasis
+	DiscountBasis              fin.InflationBasis
+	HistoricalBasis            fin.InflationBasis
 	BaseRevenue                float64
 	BaseNWCToSales             *float64
 	TaxRate                    float64
@@ -256,7 +259,7 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 		trace = append(trace, traceValue("equity_value", "Present value of equity cash flows", "PV of forecast FCFE + PV of terminal value", equityValue, in.Currency))
 	}
 	trace = append(trace, fin.TraceStep{Name: "diluted_shares", Description: "Diluted shares used for per-share value", Formula: "diluted share count", Value: in.DilutedShares, Unit: "shares"}, fin.TraceStep{Name: "per_share_value", Description: "Equity value per diluted share", Formula: "equity value / diluted shares", Value: perShare, Unit: string(in.Currency) + "/share"})
-	result := ValuationResult{Method: "dcf_" + string(in.CashFlow), EnterpriseValue: enterpriseValue, EquityValue: equityValue, PerShare: perShare, Currency: in.Currency, Assumptions: map[string]any{"cash_flow": string(in.CashFlow), "discount_rate": discountRateFor(in), "tax_rate": in.TaxRate, "terminal_method": string(cfg.Terminal.Method), "terminal_growth": terminalGrowth, "forecast_years": forecastYears, "fade_years": cfg.FadeYears, "mid_year_convention": cfg.MidYearConvention}, Trace: trace}
+	result := ValuationResult{Method: "dcf_" + string(in.CashFlow), EnterpriseValue: enterpriseValue, EquityValue: equityValue, PerShare: perShare, Currency: in.Currency, InflationBasis: in.CashFlowBasis, Assumptions: map[string]any{"cash_flow": string(in.CashFlow), "discount_rate": discountRateFor(in), "tax_rate": in.TaxRate, "terminal_method": string(cfg.Terminal.Method), "terminal_growth": terminalGrowth, "forecast_years": forecastYears, "fade_years": cfg.FadeYears, "mid_year_convention": cfg.MidYearConvention}, Trace: trace}
 	out := DCFResult{Valuation: result, Forecast: forecast, TerminalValue: terminal, PresentValueOfTerminal: pvTerminal}
 	if in.CashFlow == CashFlowFCFF && enterpriseValue > 0 {
 		share := pvTerminal / enterpriseValue
@@ -288,6 +291,12 @@ func CalculateDCF(in DCFInputs) (DCFResult, error) {
 		if math.Abs(impliedGrowth-terminalGrowth) > tolerance {
 			out.Valuation.Warnings = append(out.Valuation.Warnings, warning("growth_reinvestment_mismatch", "Terminal growth differs from ROIC × reinvestment rate by more than the configured tolerance"))
 		}
+	}
+	if in.CashFlowBasis == "" && in.DiscountBasis == "" {
+		out.Valuation.Warnings = append(out.Valuation.Warnings, warning("inflation_basis_unspecified", "Cash-flow and discount-rate inflation bases are unspecified"))
+	}
+	if basisWarning := InflationConsistencyWarning(in.HistoricalBasis, in.CashFlowBasis); basisWarning != nil {
+		out.Valuation.Warnings = append(out.Valuation.Warnings, *basisWarning)
 	}
 	if cfg.Terminal.Method == config.TerminalBoth {
 		altTV, altErr := exitMultipleTerminal(in, last)
@@ -336,6 +345,7 @@ func validateDCFInputs(in DCFInputs) error {
 	if err := in.Currency.Validate(); err != nil {
 		return err
 	}
+	if err := ValidateOptionalRateBasis(in.CashFlowBasis, in.DiscountBasis); err != nil { return err }
 	for _, field := range []struct {
 		name  string
 		value float64

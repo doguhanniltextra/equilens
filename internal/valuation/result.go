@@ -16,6 +16,7 @@ type ValuationResult struct {
 	EquityValue     float64         `json:"equity_value" yaml:"equity_value"`
 	PerShare        float64         `json:"per_share" yaml:"per_share"`
 	Currency        fin.Currency    `json:"currency" yaml:"currency"`
+	InflationBasis  fin.InflationBasis `json:"inflation_basis,omitempty" yaml:"inflation_basis,omitempty"`
 	Assumptions     map[string]any  `json:"assumptions,omitempty" yaml:"assumptions,omitempty"`
 	Trace           []fin.TraceStep `json:"trace" yaml:"trace"`
 	Warnings        []fin.Warning   `json:"warnings,omitempty" yaml:"warnings,omitempty"`

@@ -199,8 +199,16 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 				v.add(fmt.Sprintf("relative.multiples[%d]", i), err.Error(), "use pe, pb, ev_ebitda, ev_ebit, or ev_sales")
 			}
 		}
-		if err := cfg.Relative.Statistic.Validate(); err != nil {
-			v.add("relative.statistic", err.Error(), "use median, mean, or trimmed_mean")
+		if cfg.Relative.Statistic != "" {
+			if err := cfg.Relative.Statistic.Validate(); err != nil {
+				v.add("relative.statistic", err.Error(), "use median, mean, or trimmed_mean")
+			}
+		}
+		if cfg.Relative.Winsorize != nil && v.checkFinite("relative.winsorize", *cfg.Relative.Winsorize) && (*cfg.Relative.Winsorize < 0 || *cfg.Relative.Winsorize >= .5) {
+			v.add("relative.winsorize", "winsorize must be in [0, 0.5)", "set an outlier-tail proportion or omit the field")
+		}
+		if cfg.Relative.RegressionDriver != "" && cfg.Relative.RegressionDriver != "growth" && cfg.Relative.RegressionDriver != "margin" {
+			v.add("relative.regression_driver", "regression_driver must be growth or margin", "select one peer characteristic for optional OLS estimation")
 		}
 	}
 
@@ -209,6 +217,9 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 			p := fmt.Sprintf("sensitivity.grids[%d]", i)
 			if strings.TrimSpace(g.X) == "" || strings.TrimSpace(g.Y) == "" {
 				v.add(p, "grid x and y assumption names are required", "specify both x and y axes")
+			}
+			if g.X != "" && g.X == g.Y {
+				v.add(p, "grid x and y assumptions must be distinct", "choose two different assumptions")
 			}
 			if g.Steps < 1 {
 				v.add(p+".steps", "steps must be >= 1", "use a positive step count")
@@ -224,8 +235,15 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 			if len(cfg.Sensitivity.Tornado.Assumptions) == 0 {
 				v.add("sensitivity.tornado.assumptions", "at least one tornado assumption is required", "list assumption names to flex")
 			}
-			if v.checkFinite("sensitivity.tornado.flex", cfg.Sensitivity.Tornado.Flex) && cfg.Sensitivity.Tornado.Flex <= 0 {
-				v.add("sensitivity.tornado.flex", "flex must be > 0", "provide a positive decimal flex such as 0.10")
+			if v.checkFinite("sensitivity.tornado.flex", cfg.Sensitivity.Tornado.Flex) && (cfg.Sensitivity.Tornado.Flex <= 0 || cfg.Sensitivity.Tornado.Flex >= 1) {
+				v.add("sensitivity.tornado.flex", "flex must be in (0, 1)", "provide a positive decimal flex below 1 such as 0.10")
+			}
+			seen := make(map[string]bool, len(cfg.Sensitivity.Tornado.Assumptions))
+			for i, name := range cfg.Sensitivity.Tornado.Assumptions {
+				if strings.TrimSpace(name) == "" || seen[name] {
+					v.add(fmt.Sprintf("sensitivity.tornado.assumptions[%d]", i), "assumption names must be non-empty and unique", "remove blank or duplicate assumptions")
+				}
+				seen[name] = true
 			}
 		}
 	}
@@ -233,6 +251,9 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 	if cfg.MonteCarlo != nil {
 		if cfg.MonteCarlo.Simulations < 1 {
 			v.add("monte_carlo.simulations", "simulations must be >= 1", "provide a positive simulation count")
+		}
+		if v.checkFinite("monte_carlo.max_rejection_rate", cfg.MonteCarlo.MaxRejectionRate) && (cfg.MonteCarlo.MaxRejectionRate < 0 || cfg.MonteCarlo.MaxRejectionRate >= 1) {
+			v.add("monte_carlo.max_rejection_rate", "max_rejection_rate must be in [0, 1)", "set a tolerated rejected-draw fraction or omit for the default")
 		}
 		for name, spec := range cfg.MonteCarlo.Distributions {
 			v.checkDistSpec("monte_carlo.distributions."+name, spec)
@@ -301,6 +322,9 @@ func (v *validator) checkDistSpec(path string, spec DistributionSpec) {
 		if v.checkFinite(path+".sd", *spec.SD) && *spec.SD <= 0 {
 			v.add(path+".sd", "sd must be > 0", "provide a positive standard deviation")
 		}
+		if spec.Min != nil && spec.Max != nil && v.checkFinite(path+".min", *spec.Min) && v.checkFinite(path+".max", *spec.Max) && *spec.Min >= *spec.Max {
+			v.add(path, "truncated normal requires min < max", "set an ordered truncation interval")
+		}
 	case DistTriangular:
 		if spec.Min == nil || spec.Mode == nil || spec.Max == nil {
 			v.add(path, "triangular distribution requires min, mode, and max", "set min <= mode <= max with min < max")
@@ -319,6 +343,31 @@ func (v *validator) checkDistSpec(path string, spec DistributionSpec) {
 		}
 		if v.checkFinite(path+".min", *spec.Min) && v.checkFinite(path+".max", *spec.Max) && *spec.Min >= *spec.Max {
 			v.add(path, "uniform distribution requires min < max", "set min strictly less than max")
+		}
+	case DistLognormal:
+		if spec.Mean == nil || spec.SD == nil {
+			v.add(path, "lognormal distribution requires mean and sd", "set positive arithmetic mean and standard deviation")
+			return
+		}
+		if v.checkFinite(path+".mean", *spec.Mean) && *spec.Mean <= 0 {
+			v.add(path+".mean", "mean must be > 0", "use a positive arithmetic mean")
+		}
+		if v.checkFinite(path+".sd", *spec.SD) && *spec.SD <= 0 {
+			v.add(path+".sd", "sd must be > 0", "use a positive standard deviation")
+		}
+	case DistBeta:
+		if spec.Alpha == nil || spec.Beta == nil {
+			v.add(path, "beta distribution requires alpha and beta", "set positive shape parameters")
+			return
+		}
+		if v.checkFinite(path+".alpha", *spec.Alpha) && *spec.Alpha <= 0 {
+			v.add(path+".alpha", "alpha must be > 0", "set a positive shape parameter")
+		}
+		if v.checkFinite(path+".beta", *spec.Beta) && *spec.Beta <= 0 {
+			v.add(path+".beta", "beta must be > 0", "set a positive shape parameter")
+		}
+		if spec.Min != nil && spec.Max != nil && v.checkFinite(path+".min", *spec.Min) && v.checkFinite(path+".max", *spec.Max) && *spec.Min >= *spec.Max {
+			v.add(path, "beta support requires min < max", "set ordered support bounds")
 		}
 	}
 }

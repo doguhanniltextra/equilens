@@ -336,9 +336,11 @@ type TerminalConfig struct {
 
 // RelativeConfig defines peer-group multiple valuation settings.
 type RelativeConfig struct {
-	Peers     string         `json:"peers" yaml:"peers"`
-	Multiples []MultipleType `json:"multiples" yaml:"multiples"`
-	Statistic PeerStatistic  `json:"statistic" yaml:"statistic"`
+	Peers            string         `json:"peers" yaml:"peers"`
+	Multiples        []MultipleType `json:"multiples" yaml:"multiples"`
+	Statistic        PeerStatistic  `json:"statistic,omitempty" yaml:"statistic,omitempty"`
+	Winsorize        *float64       `json:"winsorize,omitempty" yaml:"winsorize,omitempty"`
+	RegressionDriver string         `json:"regression_driver,omitempty" yaml:"regression_driver,omitempty"`
 }
 
 // SensitivityConfig defines two-way grids and one-way tornado analysis.
@@ -364,9 +366,10 @@ type TornadoConfig struct {
 
 // MonteCarloValuationConfig defines probabilistic valuation sampling.
 type MonteCarloValuationConfig struct {
-	Simulations   int                         `json:"simulations" yaml:"simulations"`
-	Distributions map[string]DistributionSpec `json:"distributions" yaml:"distributions"`
-	Correlations  []CorrelationPair           `json:"correlations,omitempty" yaml:"correlations,omitempty"`
+	Simulations      int                         `json:"simulations" yaml:"simulations"`
+	Distributions    map[string]DistributionSpec `json:"distributions" yaml:"distributions"`
+	Correlations     []CorrelationPair           `json:"correlations,omitempty" yaml:"correlations,omitempty"`
+	MaxRejectionRate float64                     `json:"max_rejection_rate,omitempty" yaml:"max_rejection_rate,omitempty"`
 }
 
 // DistributionSpec parameterizes a single assumption distribution.
