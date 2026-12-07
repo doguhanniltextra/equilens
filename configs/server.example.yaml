@@ -1,0 +1,21 @@
+# Server deployment example.
+# Local-first mode ("auth.mode: none") must bind strictly to a loopback address (127.0.0.1 / ::1 / localhost).
+# Enterprise mode ("auth.mode: oidc") uses OIDC JWT verification and SHA-256 hashed API keys.
+server:
+  addr: ":8080"
+  serve_ui: true
+  auth:
+    mode: "oidc"               # none | oidc
+    oidc:
+      issuer_url: "https://idp.example.invalid/tenant/v2.0"
+      audience: "api://equilens"
+      role_claim: "roles"
+    api_keys:
+      - name: "excel-addin-example"
+        # Placeholder SHA-256 digest (never store plaintext keys).
+        key_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        org_id: "example-org"
+        role: "analyst"        # analyst | pm | auditor | admin
+  audit:
+    enabled: true
+    sink: "./out/audit.jsonl"

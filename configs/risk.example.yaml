@@ -1,0 +1,49 @@
+# Synthetic portfolio risk run example (all weights and returns are decimal fractions).
+run:
+  name: "Synthetic 3-asset portfolio risk"
+  seed: 7
+  workers: 8
+
+portfolio:
+  base_currency: TRY
+  positions:
+    - ticker: AAA
+      weight: 0.40
+      prices: ./testdata/fixtures/aaa_prices.csv
+    - ticker: BBB
+      weight: 0.35
+      prices: ./testdata/fixtures/bbb_prices.csv
+    - ticker: CCC
+      weight: 0.25
+      prices: ./testdata/fixtures/ccc_prices.csv
+  benchmark: INDEX
+
+risk:
+  window:
+    start: 2023-01-02
+    end: 2026-11-30
+  confidence_levels: [0.95, 0.99]
+  horizon_days: 1
+  volatility:
+    method: ewma
+    lambda: 0.94
+    trading_days: 252
+  covariance:
+    estimator: ledoit_wolf
+  var_methods: [historical, parametric, cornish_fisher, monte_carlo]
+  monte_carlo:
+    simulations: 200000
+    innovations: student_t
+    dof: 5
+  risk_free: 0.30              # 30.0% annual decimal rate
+  stress:
+    - name: "Equity -20%"
+      shocks:
+        INDEX: -0.20
+  backtest:
+    enabled: true
+    estimation_window: 500
+
+output:
+  formats: [table, json]
+  directory: ./out

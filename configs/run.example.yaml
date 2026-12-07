@@ -1,0 +1,78 @@
+# Synthetic valuation run example (all rates and margins are annual decimal fractions).
+run:
+  name: "ACME Corp synthetic valuation"
+  valuation_date: 2026-12-31
+  currency: TRY
+  seed: 42
+  workers: 8
+
+company:
+  ticker: ACME
+  fundamentals: ./testdata/fixtures/acme.json
+
+cost_of_capital:
+  risk_free: 0.30              # 30.0% nominal annual
+  equity_risk_premium: 0.065   # 6.5% annual
+  country_risk_premium: 0.04   # 4.0% annual
+  beta:
+    source: peers
+    relever_to_target: true
+  pre_tax_cost_of_debt: 0.38   # 38.0% annual
+  tax_rate: 0.25               # 25.0%
+  capital_structure:
+    mode: target
+    debt_to_capital: 0.30      # 30.0% target debt weight
+
+dcf:
+  forecast_years: 5
+  fade_years: 5
+  mid_year_convention: true
+  drivers:
+    revenue_growth: [0.35, 0.30, 0.25, 0.20, 0.18]
+    ebit_margin:
+      start: 0.14
+      end: 0.17
+      path: linear
+    capex_to_sales: 0.06
+    nwc_to_sales: 0.10
+  terminal:
+    method: gordon             # gordon | exit_multiple | both
+    growth: 0.20               # nominal, local currency (must remain < WACC)
+    exit_multiple: 6.5
+
+relative:
+  peers: ./testdata/fixtures/peers.csv
+  multiples: [pe, ev_ebitda, pb]
+  statistic: median
+
+sensitivity:
+  grids:
+    - x: wacc
+      y: terminal_growth
+      x_step: 0.01
+      y_step: 0.005
+      steps: 5
+  tornado:
+    assumptions: [wacc, terminal_growth, ebit_margin, revenue_growth]
+    flex: 0.10                 # +/- 10% relative flex
+
+monte_carlo:
+  simulations: 100000
+  distributions:
+    wacc:
+      dist: normal
+      mean: 0.34
+      sd: 0.02
+    terminal_growth:
+      dist: triangular
+      min: 0.15
+      mode: 0.20
+      max: 0.25
+  correlations:
+    - a: wacc
+      b: terminal_growth
+      rho: -0.30
+
+output:
+  formats: [table, json, html]
+  directory: ./out
