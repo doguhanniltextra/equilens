@@ -23,7 +23,6 @@ jobs:
       GOPROXY: off
       GOSUMDB: off
       GOFLAGS: -mod=readonly
-      GOCACHE: ${{ runner.temp }}\equilens-go-build-cache
     steps:
       - uses: actions/checkout@v4
 
