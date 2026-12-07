@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+
+	"gopkg.in/yaml.v3"
 )
 
 // BetaSource identifies how equity beta is obtained.
@@ -206,6 +208,54 @@ func (d DriverSpec) MarshalJSON() ([]byte, error) {
 	}
 	type rawDriver DriverSpec
 	return json.Marshal(rawDriver(d))
+}
+
+// UnmarshalYAML accepts a scalar number, a sequence of numbers, or a strict ramp mapping.
+func (d *DriverSpec) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var scalar float64
+		if err := value.Decode(&scalar); err != nil {
+			return fmt.Errorf("%w: driver scalar must be a number", ErrInvalidConfig)
+		}
+		*d = DriverSpec{Constant: &scalar}
+		return nil
+	case yaml.SequenceNode:
+		var series []float64
+		if err := value.Decode(&series); err != nil {
+			return fmt.Errorf("%w: driver sequence must be numbers", ErrInvalidConfig)
+		}
+		*d = DriverSpec{Values: series}
+		return nil
+	case yaml.MappingNode:
+		type rawDriver DriverSpec
+		var obj rawDriver
+		rawBytes, err := yaml.Marshal(value)
+		if err != nil {
+			return err
+		}
+		dec := yaml.NewDecoder(yamlBytesReader(rawBytes))
+		dec.KnownFields(true)
+		if err := dec.Decode(&obj); err != nil {
+			return err
+		}
+		*d = DriverSpec(obj)
+		return nil
+	default:
+		return fmt.Errorf("%w: driver must be scalar, sequence, or ramp mapping", ErrInvalidConfig)
+	}
+}
+
+// MarshalYAML encodes scalar/series drivers compactly and ramp drivers as mappings.
+func (d DriverSpec) MarshalYAML() (any, error) {
+	if d.Constant != nil && len(d.Values) == 0 && d.Start == nil && d.End == nil {
+		return *d.Constant, nil
+	}
+	if len(d.Values) > 0 && d.Constant == nil && d.Start == nil && d.End == nil {
+		return d.Values, nil
+	}
+	type rawDriver DriverSpec
+	return rawDriver(d), nil
 }
 
 // ValuationConfig holds the complete schema for a valuation analysis run.
