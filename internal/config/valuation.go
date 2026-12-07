@@ -14,12 +14,13 @@ const (
 	BetaSourcePeers  BetaSource = "peers"
 	BetaSourceOLS    BetaSource = "ols"
 	BetaSourceCustom BetaSource = "custom"
+	BetaSourceBlume  BetaSource = "blume"
 )
 
 // Validate checks whether b is a supported beta source.
 func (b BetaSource) Validate() error {
 	switch b {
-	case BetaSourcePeers, BetaSourceOLS, BetaSourceCustom:
+	case BetaSourcePeers, BetaSourceOLS, BetaSourceCustom, BetaSourceBlume:
 		return nil
 	default:
 		return fmt.Errorf("%w: unknown beta source %q", ErrInvalidConfig, b)
@@ -282,6 +283,7 @@ type CostOfCapitalConfig struct {
 	RiskFree           float64                `json:"risk_free" yaml:"risk_free"`
 	EquityRiskPremium  float64                `json:"equity_risk_premium" yaml:"equity_risk_premium"`
 	CountryRiskPremium float64                `json:"country_risk_premium,omitempty" yaml:"country_risk_premium,omitempty"`
+	SizePremium        float64                `json:"size_premium,omitempty" yaml:"size_premium,omitempty"`
 	Beta               BetaConfig             `json:"beta" yaml:"beta"`
 	PreTaxCostOfDebt   float64                `json:"pre_tax_cost_of_debt" yaml:"pre_tax_cost_of_debt"`
 	TaxRate            float64                `json:"tax_rate" yaml:"tax_rate"`
@@ -299,9 +301,14 @@ type BetaConfig struct {
 type CapitalStructureConfig struct {
 	Mode          CapitalStructureMode `json:"mode" yaml:"mode"`
 	DebtToCapital float64              `json:"debt_to_capital" yaml:"debt_to_capital"`
+	MarketDebt    float64              `json:"market_debt,omitempty" yaml:"market_debt,omitempty"`
+	MarketEquity  float64              `json:"market_equity,omitempty" yaml:"market_equity,omitempty"`
 }
 
 // DCFConfig defines explicit forecast, fade, and terminal value settings.
+// Forecast driver vectors cover ForecastYears. The DCF calculator transitions
+// revenue growth to terminal growth during FadeYears and holds other terminal
+// operating ratios at their last explicit-year values.
 type DCFConfig struct {
 	ForecastYears     int            `json:"forecast_years" yaml:"forecast_years"`
 	FadeYears         int            `json:"fade_years,omitempty" yaml:"fade_years,omitempty"`
@@ -310,7 +317,8 @@ type DCFConfig struct {
 	Terminal          TerminalConfig `json:"terminal" yaml:"terminal"`
 }
 
-// DriversConfig defines operating assumptions (all decimal fractions of sales or growth).
+// DriversConfig defines annual operating assumptions. RevenueGrowth is a
+// decimal rate; margins and sales ratios are decimal fractions.
 type DriversConfig struct {
 	RevenueGrowth DriverSpec `json:"revenue_growth" yaml:"revenue_growth"`
 	EBITMargin    DriverSpec `json:"ebit_margin" yaml:"ebit_margin"`

@@ -104,17 +104,28 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 	v.checkFinite("cost_of_capital.risk_free", coc.RiskFree)
 	v.checkFinite("cost_of_capital.equity_risk_premium", coc.EquityRiskPremium)
 	v.checkFinite("cost_of_capital.country_risk_premium", coc.CountryRiskPremium)
+	v.checkFinite("cost_of_capital.size_premium", coc.SizePremium)
 	v.checkFinite("cost_of_capital.pre_tax_cost_of_debt", coc.PreTaxCostOfDebt)
+	for _, field := range []struct {
+		path  string
+		value float64
+	}{{"cost_of_capital.equity_risk_premium", coc.EquityRiskPremium}, {"cost_of_capital.country_risk_premium", coc.CountryRiskPremium}, {"cost_of_capital.size_premium", coc.SizePremium}, {"cost_of_capital.pre_tax_cost_of_debt", coc.PreTaxCostOfDebt}} {
+		if field.value < 0 {
+			v.add(field.path, "value must be non-negative", "express premiums and debt cost as non-negative annual decimal fractions")
+		}
+	}
 	if v.checkFinite("cost_of_capital.tax_rate", coc.TaxRate) && (coc.TaxRate < 0 || coc.TaxRate > 1) {
 		v.add("cost_of_capital.tax_rate", "tax_rate must be in [0, 1]", "express tax_rate as a decimal fraction")
 	}
 	if err := coc.Beta.Source.Validate(); err != nil {
-		v.add("cost_of_capital.beta.source", err.Error(), "use peers, ols, or custom")
+		v.add("cost_of_capital.beta.source", err.Error(), "use peers, ols, custom, or blume")
 	}
 	if coc.Beta.Value != nil {
-		v.checkFinite("cost_of_capital.beta.value", *coc.Beta.Value)
-	} else if coc.Beta.Source == BetaSourceCustom {
-		v.add("cost_of_capital.beta.value", "beta.value is required when beta.source is custom", "provide a finite beta.value")
+		if v.checkFinite("cost_of_capital.beta.value", *coc.Beta.Value) && *coc.Beta.Value < 0 {
+			v.add("cost_of_capital.beta.value", "beta.value must be non-negative", "provide a non-negative beta")
+		}
+	} else if coc.Beta.Source == BetaSourceCustom || coc.Beta.Source == BetaSourceBlume {
+		v.add("cost_of_capital.beta.value", "beta.value is required for this beta source", "provide a finite non-negative beta.value")
 	}
 	if err := coc.CapitalStructure.Mode.Validate(); err != nil {
 		v.add("cost_of_capital.capital_structure.mode", err.Error(), "use target, market, or book")
@@ -122,6 +133,16 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 	dc := coc.CapitalStructure.DebtToCapital
 	if v.checkFinite("cost_of_capital.capital_structure.debt_to_capital", dc) && (dc < 0 || dc > 1) {
 		v.add("cost_of_capital.capital_structure.debt_to_capital", "debt_to_capital must be in [0, 1]", "express debt_to_capital as a decimal weight")
+	}
+	if v.checkFinite("cost_of_capital.capital_structure.market_debt", coc.CapitalStructure.MarketDebt) && coc.CapitalStructure.MarketDebt < 0 {
+		v.add("cost_of_capital.capital_structure.market_debt", "market_debt must be non-negative", "provide a non-negative market value")
+	}
+	if v.checkFinite("cost_of_capital.capital_structure.market_equity", coc.CapitalStructure.MarketEquity) && coc.CapitalStructure.MarketEquity < 0 {
+		v.add("cost_of_capital.capital_structure.market_equity", "market_equity must be non-negative", "provide a non-negative market value")
+	}
+	marketTotal := coc.CapitalStructure.MarketDebt + coc.CapitalStructure.MarketEquity
+	if coc.CapitalStructure.Mode == CapitalStructureMarket && (marketTotal <= 0 || math.IsInf(marketTotal, 0)) {
+		v.add("cost_of_capital.capital_structure", "market debt and equity must have a finite positive total", "provide current market values in market_debt and market_equity")
 	}
 
 	dcf := cfg.DCF
@@ -143,10 +164,18 @@ func validateValuationWithLocs(file string, cfg ValuationConfig, locs map[string
 		v.add("dcf.terminal.method", err.Error(), "use gordon, exit_multiple, or both")
 	}
 	if dcf.Terminal.Method == TerminalGordon || dcf.Terminal.Method == TerminalBoth {
-		if v.checkFinite("dcf.terminal.growth", dcf.Terminal.Growth) && coc.Beta.Value != nil {
-			ke := coc.RiskFree + (*coc.Beta.Value)*coc.EquityRiskPremium + coc.CountryRiskPremium
+		if v.checkFinite("dcf.terminal.growth", dcf.Terminal.Growth) && coc.Beta.Value != nil && (coc.Beta.Source == BetaSourceCustom || coc.Beta.Source == BetaSourceBlume) {
+			beta := *coc.Beta.Value
+			if coc.Beta.Source == BetaSourceBlume {
+				beta = 0.67*beta + 0.33
+			}
+			ke := coc.RiskFree + beta*coc.EquityRiskPremium + coc.CountryRiskPremium + coc.SizePremium
 			kdAfterTax := coc.PreTaxCostOfDebt * (1.0 - coc.TaxRate)
-			wacc := (1.0-dc)*ke + dc*kdAfterTax
+			debtWeight := dc
+			if coc.CapitalStructure.Mode == CapitalStructureMarket && marketTotal > 0 && !math.IsInf(marketTotal, 0) {
+				debtWeight = coc.CapitalStructure.MarketDebt / marketTotal
+			}
+			wacc := (1.0-debtWeight)*ke + debtWeight*kdAfterTax
 			if wacc <= dcf.Terminal.Growth {
 				v.add("dcf.terminal.growth", fmt.Sprintf("terminal.growth (%g) must be strictly below WACC (%g)", dcf.Terminal.Growth, wacc), "lower dcf.terminal.growth below WACC")
 			}
