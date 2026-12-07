@@ -1,0 +1,53 @@
+{
+  "ticker": "ACME",
+  "currency": "TRY",
+  "shares_out": 100000000,
+  "diluted_shares": 102000000,
+  "inflation": "ias29_adjusted",
+  "periods": [
+    {
+      "fiscal_year": 2024,
+      "period": {
+        "start": "2024-01-01T00:00:00Z",
+        "end": "2025-01-01T00:00:00Z",
+        "kind": "annual"
+      },
+      "period_type": "annual",
+      "revenue": 1000000000,
+      "ebitda": 200000000,
+      "ebit": 150000000,
+      "net_income": 110000000,
+      "d_and_a": 50000000,
+      "cap_ex": 60000000,
+      "change_nwc": 20000000,
+      "cash": 180000000,
+      "debt": 240000000,
+      "minority_interest": 0,
+      "preferred_equity": 0,
+      "book_value_equity": 650000000,
+      "dividends_per_share": 0.45
+    },
+    {
+      "fiscal_year": 2025,
+      "period": {
+        "start": "2025-01-01T00:00:00Z",
+        "end": "2026-01-01T00:00:00Z",
+        "kind": "annual"
+      },
+      "period_type": "annual",
+      "revenue": 1350000000,
+      "ebitda": 270000000,
+      "ebit": 202500000,
+      "net_income": 148000000,
+      "d_and_a": 67500000,
+      "cap_ex": 81000000,
+      "change_nwc": 27000000,
+      "cash": 230000000,
+      "debt": 220000000,
+      "minority_interest": 0,
+      "preferred_equity": 0,
+      "book_value_equity": 760000000,
+      "dividends_per_share": 0.60
+    }
+  ]
+}
