@@ -1,0 +1,3 @@
+ticker,currency,shares_out,diluted_shares,inflation,fiscal_year,start,end,period_type,revenue,ebitda,ebit,net_income,d_and_a,cap_ex,change_nwc,cash,debt,minority_interest,preferred_equity,book_value_equity,dividends_per_share
+SYN,USD,10,10,nominal,2024,2024-01-01T00:00:00Z,2025-01-01T00:00:00Z,annual,90,22.5,18,10,4.5,9,2.7,4,22,0,0,60,0.4
+SYN,USD,10,10,nominal,2025,2025-01-01T00:00:00Z,2026-01-01T00:00:00Z,annual,100,25,20,12,5,10,3,5,20,0,0,70,0.5

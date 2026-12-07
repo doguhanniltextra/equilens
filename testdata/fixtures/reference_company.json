@@ -1,0 +1,45 @@
+{
+  "ticker": "SYN",
+  "currency": "USD",
+  "shares_out": 10,
+  "diluted_shares": 10,
+  "inflation": "nominal",
+  "periods": [
+    {
+      "fiscal_year": 2024,
+      "period": { "start": "2024-01-01T00:00:00Z", "end": "2025-01-01T00:00:00Z", "kind": "annual" },
+      "period_type": "annual",
+      "revenue": 90,
+      "ebitda": 22.5,
+      "ebit": 18,
+      "net_income": 10,
+      "d_and_a": 4.5,
+      "cap_ex": 9,
+      "change_nwc": 2.7,
+      "cash": 4,
+      "debt": 22,
+      "minority_interest": 0,
+      "preferred_equity": 0,
+      "book_value_equity": 60,
+      "dividends_per_share": 0.4
+    },
+    {
+      "fiscal_year": 2025,
+      "period": { "start": "2025-01-01T00:00:00Z", "end": "2026-01-01T00:00:00Z", "kind": "annual" },
+      "period_type": "annual",
+      "revenue": 100,
+      "ebitda": 25,
+      "ebit": 20,
+      "net_income": 12,
+      "d_and_a": 5,
+      "cap_ex": 10,
+      "change_nwc": 3,
+      "cash": 5,
+      "debt": 20,
+      "minority_interest": 0,
+      "preferred_equity": 0,
+      "book_value_equity": 70,
+      "dividends_per_share": 0.5
+    }
+  ]
+}
