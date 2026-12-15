@@ -2,7 +2,7 @@
 
 Equilens is an open-source Go project for company valuation and portfolio risk analysis. It includes calculation packages, a command-line interface, report generation, and an HTTP API that is still being developed.
 
-> **Development status:** Equilens is under active development. Features and interfaces may change, and the project is not yet a complete application. The Web UI, OIDC authentication, and a full audit trail are not implemented.
+> **Development status:** Equilens is under active development. Features and interfaces may change, and the project is not yet a complete application. The Web UI is not bundled. The HTTP API supports loopback local auth, RS256 OIDC bearer tokens, hashed API keys, and JSONL request audit events; calculation provenance is not yet populated in those events.
 
 Equilens is an analytical tool, not investment advice. Results depend on the data and assumptions provided and should be reviewed accordingly.
 

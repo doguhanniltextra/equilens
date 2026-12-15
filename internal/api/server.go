@@ -1,15 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"runtime"
@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/equilens/equilens/internal/audit"
+	"github.com/equilens/equilens/internal/auth"
 	"github.com/equilens/equilens/internal/config"
 	"github.com/equilens/equilens/internal/fin"
 	"github.com/equilens/equilens/internal/mathx/linalg"
@@ -45,19 +47,22 @@ type Options struct {
 
 // Server owns the HTTP server and its bounded in-memory async run store.
 type Server struct {
-	http      *http.Server
-	mu        sync.RWMutex
-	jobs      sync.WaitGroup
-	runs      map[string]*runRecord
-	maxRuns   int
-	retention time.Duration
-	keys      map[string]config.APIKeyConfig
-	limit     int
-	clients   map[string]bucket
-	semaphore chan struct{}
-	metrics   metricSet
-	enableUI  bool
-	draining  atomic.Bool
+	http          *http.Server
+	mu            sync.RWMutex
+	jobs          sync.WaitGroup
+	runs          map[string]*runRecord
+	maxRuns       int
+	retention     time.Duration
+	keys          map[string]config.APIKeyConfig
+	authenticator auth.Authenticator
+	auditSink     audit.Sink
+	strictAudit   bool
+	limit         int
+	clients       map[string]bucket
+	semaphore     chan struct{}
+	metrics       metricSet
+	enableUI      bool
+	draining      atomic.Bool
 }
 
 type runRecord struct {
@@ -94,14 +99,19 @@ func New(opts Options) (*Server, error) {
 	if opts.Config.Auth.Mode == "" {
 		opts.Config.Auth.Mode = config.AuthModeNone
 	}
+	var authenticator auth.Authenticator
+	var err error
 	if opts.Config.Auth.Mode == config.AuthModeOIDC {
-		return nil, errors.New("api: OIDC verification is not available; use auth.mode=api_key or auth.mode=none")
+		if opts.Config.Auth.OIDC == nil {
+			return nil, errors.New("api: OIDC configuration is required")
+		}
+		authenticator, err = auth.NewOIDCAuthenticator(*opts.Config.Auth.OIDC, opts.Config.Auth.APIKeys)
+	} else {
+		opts.Config.Addr = addr
+		authenticator, err = auth.NewAuthenticator(opts.Config)
 	}
-	if opts.Config.Auth.Mode == config.AuthModeAPIKey && len(opts.Config.Auth.APIKeys) == 0 {
-		return nil, errors.New("api: auth.mode=api_key requires at least one API key")
-	}
-	if opts.Config.Auth.Mode == config.AuthModeNone && len(opts.Config.Auth.APIKeys) == 0 && !config.IsLoopbackAddr(addr) {
-		return nil, errors.New("api: auth.mode=none requires a loopback address")
+	if err != nil {
+		return nil, err
 	}
 	if opts.MaxStoredRuns <= 0 {
 		opts.MaxStoredRuns = 1000
@@ -116,7 +126,11 @@ func New(opts Options) (*Server, error) {
 	if workers < 4 {
 		workers = 4
 	}
-	s := &Server{runs: make(map[string]*runRecord), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig)}
+	s := &Server{runs: make(map[string]*runRecord), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
+	if opts.Config.Audit.Enabled {
+		s.auditSink = audit.NewFileSink(opts.Config.Audit.Sink)
+		s.strictAudit = true
+	}
 	for _, k := range opts.Config.Auth.APIKeys {
 		s.keys[k.KeyHash] = k
 	}
@@ -200,16 +214,18 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			}
 		}()
 		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
-		if strings.HasPrefix(r.URL.Path, "/v1/") || (r.URL.Path == "/metrics" && len(s.keys) > 0) {
-			ident, ok := s.authenticate(r)
-			if !ok {
+		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/metrics" {
+			principal, authErr := s.authenticator.Authenticate(r)
+			if authErr != nil {
 				writeError(w, r, http.StatusUnauthorized, "ERR_UNAUTHORIZED", "valid bearer token or API key required", false)
 				return
 			}
+			ident := identity{org: principal.OrgID, owner: principal.Subject, role: string(principal.Role)}
 			if !authorized(ident.role, r.Method, r.URL.Path) {
 				writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "principal lacks permission for this operation", false)
 				return
 			}
+			r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
 			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, ident))
 			if strings.HasPrefix(r.URL.Path, "/v1/") && !s.allow(ident.org+":"+ident.owner) {
 				w.Header().Set("Retry-After", "1")
@@ -217,8 +233,71 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				return
 			}
 		}
-		next.ServeHTTP(w, r)
+		if s.auditSink == nil || !strings.HasPrefix(r.URL.Path, "/v1/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		started := time.Now()
+		rec := &responseCapture{header: make(http.Header)}
+		next.ServeHTTP(rec, r)
+		p, _ := auth.FromContext(r.Context())
+		outcome := "succeeded"
+		if rec.status >= 400 {
+			outcome = "failed"
+		}
+		if r.Context().Err() != nil {
+			outcome = "cancelled"
+		}
+		event := audit.Event{Timestamp: time.Now().UTC(), RequestID: id, Subject: p.Subject, OrgID: p.OrgID, Role: string(p.Role), AuthMethod: p.AuthMethod, Action: r.Method + " " + routeTemplate(r), Outcome: outcome, StatusCode: rec.status, DurationMS: time.Since(started).Milliseconds()}
+		if err := s.auditSink.Write(event); err != nil {
+			slog.Error("audit event write failed", "request_id", id, "error", err)
+			if s.strictAudit {
+				rec = errorCapture(r, id)
+			}
+		}
+		for k, vs := range rec.header {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write(rec.body.Bytes())
 	})
+}
+
+type responseCapture struct {
+	header http.Header
+	body   bytes.Buffer
+	status int
+}
+
+func (c *responseCapture) Header() http.Header { return c.header }
+func (c *responseCapture) WriteHeader(status int) {
+	if c.status == 0 {
+		c.status = status
+	}
+}
+func (c *responseCapture) Write(b []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	return c.body.Write(b)
+}
+func errorCapture(r *http.Request, id string) *responseCapture {
+	c := &responseCapture{header: make(http.Header), status: http.StatusInternalServerError}
+	c.header.Set("Content-Type", "application/json")
+	_ = json.NewEncoder(&c.body).Encode(errorEnvelope{Error: apiError{Code: "ERR_INTERNAL", Message: "audit write failed", RequestID: id}})
+	return c
+}
+func routeTemplate(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/v1/runs/") {
+		return r.Method + " /v1/runs/{id}"
+	}
+	return r.Method + " " + r.URL.Path
 }
 
 func authorized(role, method, path string) bool {
@@ -253,29 +332,6 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "<!doctype html><html><head><meta charset=utf-8><title>Equilens</title></head><body><main><h1>Equilens</h1><p>HTTP API is ready.</p><a href='/healthz'>Health</a></main></body></html>")
 }
 
-func (s *Server) authenticate(r *http.Request) (identity, bool) {
-	if len(s.keys) == 0 {
-		if r.Header.Get("X-API-Key") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			return identity{}, false
-		}
-		return identity{org: "local", owner: "local", role: "admin"}, true
-	}
-	key := strings.TrimSpace(r.Header.Get("X-API-Key"))
-	if key == "" {
-		h := strings.TrimSpace(r.Header.Get("Authorization"))
-		if strings.HasPrefix(h, "Bearer ") {
-			key = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
-		}
-	}
-	d := sha256.Sum256([]byte(key))
-	candidate := "sha256:" + hex.EncodeToString(d[:])
-	for _, k := range s.keys {
-		if subtle.ConstantTimeCompare([]byte(candidate), []byte(k.KeyHash)) == 1 {
-			return identity{org: k.OrgID, owner: k.Name, role: string(k.Role)}, true
-		}
-	}
-	return identity{}, false
-}
 func (s *Server) allow(client string) bool {
 	now := time.Now()
 	s.mu.Lock()
@@ -619,6 +675,11 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
 		return
 	}
+	ident, _ := r.Context().Value(identityKey{}).(identity)
+	if (ident.role == "analyst" || ident.role == "pm") && rec.OwnerID != ident.owner {
+		writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "run is outside the caller scope", false)
+		return
+	}
 	s.mu.RLock()
 	copy := *rec
 	s.mu.RUnlock()
@@ -631,6 +692,11 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request) {
 	rec := s.runs[r.PathValue("id")]
 	if rec == nil || !sameTenant(r, rec) {
 		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+		return
+	}
+	ident, _ := r.Context().Value(identityKey{}).(identity)
+	if ident.role != "admin" && rec.OwnerID != ident.owner {
+		writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "only the run owner may delete it", false)
 		return
 	}
 	if rec.cancel != nil {

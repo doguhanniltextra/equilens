@@ -287,7 +287,7 @@ func runServe(args []string, streams IO) int {
 	if *addr != "" {
 		bind = *addr
 	}
-	if scfg.Server.Auth.Mode == config.AuthModeNone && len(scfg.Server.Auth.APIKeys) == 0 && !config.IsLoopbackAddr(bind) {
+	if scfg.Server.Auth.Mode == config.AuthModeNone && !config.IsLoopbackAddr(bind) {
 		fmt.Fprintf(streams.Stderr, "equilens serve: auth.mode=none without API keys is forbidden on non-loopback address %q\n", bind)
 		return ExitUsageError
 	}
