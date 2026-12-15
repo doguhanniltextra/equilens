@@ -491,11 +491,14 @@ func validateServerWithLocs(file string, cfg ServerFileConfig, locs map[string]y
 		v.add("server.addr", "invalid host:port listen address", "use host:port such as 127.0.0.1:8080 or :8080")
 	}
 	if err := srv.Auth.Mode.Validate(); err != nil {
-		v.add("server.auth.mode", err.Error(), "use none or oidc")
+		v.add("server.auth.mode", err.Error(), "use none, api_key, or oidc")
 	}
 
-	if srv.Auth.Mode == AuthModeNone && !IsLoopbackAddr(srv.Addr) {
+	if srv.Auth.Mode == AuthModeNone && len(srv.Auth.APIKeys) == 0 && !IsLoopbackAddr(srv.Addr) {
 		v.add("server.addr", "auth.mode \"none\" is only allowed on loopback addresses", "bind to 127.0.0.1:8080 for local mode or enable auth.mode: oidc")
+	}
+	if srv.Auth.Mode == AuthModeAPIKey && len(srv.Auth.APIKeys) == 0 {
+		v.add("server.auth.api_keys", "at least one API key is required when auth.mode is api_key", "configure key_hash, org_id, and role entries")
 	}
 
 	if srv.Auth.Mode == AuthModeOIDC {

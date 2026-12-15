@@ -10,14 +10,15 @@ import (
 type AuthMode string
 
 const (
-	AuthModeNone AuthMode = "none"
-	AuthModeOIDC AuthMode = "oidc"
+	AuthModeNone   AuthMode = "none"
+	AuthModeOIDC   AuthMode = "oidc"
+	AuthModeAPIKey AuthMode = "api_key"
 )
 
 // Validate checks whether m is a supported authentication mode.
 func (m AuthMode) Validate() error {
 	switch m {
-	case AuthModeNone, AuthModeOIDC:
+	case AuthModeNone, AuthModeOIDC, AuthModeAPIKey:
 		return nil
 	default:
 		return fmt.Errorf("%w: unknown auth mode %q", ErrInvalidConfig, m)

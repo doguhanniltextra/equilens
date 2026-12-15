@@ -3,3 +3,6 @@
 .vscode/
 .gemini/
 actions-runner/
+.aider*
+*:Zone.Identifier
+bin/
