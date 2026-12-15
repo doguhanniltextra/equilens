@@ -2,8 +2,10 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+
+	"github.com/equilens/equilens/internal/cli"
 )
 
 // These values are set by the release build. Their defaults are deliberately
@@ -15,18 +17,13 @@ var (
 )
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "version" {
-		fmt.Printf("equilens %s (commit %s, built %s)\n", version, commit, buildDate)
-		return
-	}
-
-	if len(os.Args) == 2 && (os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help") {
-		fmt.Fprintln(os.Stdout, "Equilens — equity valuation and portfolio risk tools")
-		fmt.Fprintln(os.Stdout, "\nUsage: equilens <command>")
-		fmt.Fprintln(os.Stdout, "\nCommands:\n  version  Print build version information")
-		return
-	}
-
-	fmt.Fprintln(os.Stderr, "equilens: no command provided; run 'equilens --help'")
-	os.Exit(2)
+	code := cli.Run(context.Background(), os.Args[1:], cli.BuildInfo{
+		Version:   version,
+		Commit:    commit,
+		BuildDate: buildDate,
+	}, cli.IO{
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
+	})
+	os.Exit(code)
 }

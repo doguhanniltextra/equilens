@@ -1,0 +1,697 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/equilens/equilens/internal/config"
+	"github.com/equilens/equilens/internal/fin"
+	"github.com/equilens/equilens/internal/mathx/linalg"
+	"github.com/equilens/equilens/internal/risk"
+	"github.com/equilens/equilens/internal/valuation"
+)
+
+const maxBodyBytes = 2 << 20
+
+// Options configures the HTTP transport. Identity is deliberately supplied by
+// the caller; until an auth provider is configured, unauthenticated operation
+// is accepted only on a loopback listener.
+type Options struct {
+	Config            config.ServerConfig
+	ReadHeaderTimeout time.Duration
+	ReadTimeout       time.Duration
+	WriteTimeout      time.Duration
+	IdleTimeout       time.Duration
+	ShutdownTimeout   time.Duration
+	MaxStoredRuns     int
+	RunRetention      time.Duration
+	EnableUI          bool
+	RateLimit         int
+}
+
+// Server owns the HTTP server and its bounded in-memory async run store.
+type Server struct {
+	http      *http.Server
+	mu        sync.RWMutex
+	jobs      sync.WaitGroup
+	runs      map[string]*runRecord
+	maxRuns   int
+	retention time.Duration
+	keys      map[string]config.APIKeyConfig
+	limit     int
+	clients   map[string]bucket
+	semaphore chan struct{}
+	metrics   metricSet
+	enableUI  bool
+	draining  atomic.Bool
+}
+
+type runRecord struct {
+	ID        string               `json:"run_id"`
+	Status    string               `json:"status"`
+	CreatedAt time.Time            `json:"created_at"`
+	UpdatedAt time.Time            `json:"updated_at"`
+	Result    *valuation.DCFResult `json:"result,omitempty"`
+	Error     string               `json:"error,omitempty"`
+	cancel    context.CancelFunc
+	OrgID     string `json:"-"`
+	OwnerID   string `json:"-"`
+}
+
+type bucket struct {
+	tokens  float64
+	updated time.Time
+}
+type metricSet struct {
+	requests atomic.Uint64
+	inFlight atomic.Int64
+}
+type identity struct{ org, owner, role string }
+type identityKey struct{}
+
+// New constructs an HTTP server. Auth mode none is rejected for non-loopback
+// addresses. Other auth modes require an upstream identity middleware and are
+// rejected here rather than silently treated as unauthenticated.
+func New(opts Options) (*Server, error) {
+	addr := strings.TrimSpace(opts.Config.Addr)
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	if opts.Config.Auth.Mode == "" {
+		opts.Config.Auth.Mode = config.AuthModeNone
+	}
+	if opts.Config.Auth.Mode == config.AuthModeOIDC {
+		return nil, errors.New("api: OIDC verification is not available; use auth.mode=api_key or auth.mode=none")
+	}
+	if opts.Config.Auth.Mode == config.AuthModeAPIKey && len(opts.Config.Auth.APIKeys) == 0 {
+		return nil, errors.New("api: auth.mode=api_key requires at least one API key")
+	}
+	if opts.Config.Auth.Mode == config.AuthModeNone && len(opts.Config.Auth.APIKeys) == 0 && !config.IsLoopbackAddr(addr) {
+		return nil, errors.New("api: auth.mode=none requires a loopback address")
+	}
+	if opts.MaxStoredRuns <= 0 {
+		opts.MaxStoredRuns = 1000
+	}
+	if opts.RunRetention <= 0 {
+		opts.RunRetention = 24 * time.Hour
+	}
+	if opts.RateLimit <= 0 {
+		opts.RateLimit = 60
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 4 {
+		workers = 4
+	}
+	s := &Server{runs: make(map[string]*runRecord), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig)}
+	for _, k := range opts.Config.Auth.APIKeys {
+		s.keys[k.KeyHash] = k
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /readyz", s.ready)
+	mux.HandleFunc("POST /v1/valuations", s.valuation)
+	mux.HandleFunc("POST /v1/risk/var", s.varRisk)
+	mux.HandleFunc("POST /v1/risk/backtest", s.backtest)
+	mux.HandleFunc("POST /v1/risk/stress", s.stress)
+	mux.HandleFunc("GET /v1/runs/{id}", s.getRun)
+	mux.HandleFunc("DELETE /v1/runs/{id}", s.deleteRun)
+	mux.HandleFunc("GET /metrics", s.metricsHandler)
+	if s.enableUI {
+		mux.HandleFunc("GET /", s.ui)
+	}
+	s.http = &http.Server{Addr: addr, Handler: s.middleware(mux), ReadHeaderTimeout: duration(opts.ReadHeaderTimeout, 5*time.Second), ReadTimeout: duration(opts.ReadTimeout, 30*time.Second), WriteTimeout: duration(opts.WriteTimeout, 60*time.Second), IdleTimeout: duration(opts.IdleTimeout, 120*time.Second)}
+	return s, nil
+}
+
+// Handler returns the configured handler for embedding or httptest use.
+func (s *Server) Handler() http.Handler { return s.http.Handler }
+
+// ListenAndServe starts the HTTP listener.
+func (s *Server) ListenAndServe() error { return s.http.ListenAndServe() }
+
+// Shutdown marks the service unready and drains active HTTP requests.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.draining.Store(true)
+	s.mu.Lock()
+	for _, run := range s.runs {
+		if run.cancel != nil && (run.Status == "pending" || run.Status == "running") {
+			run.cancel()
+		}
+	}
+	s.mu.Unlock()
+	if err := s.http.Shutdown(ctx); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() { s.jobs.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func duration(v, fallback time.Duration) time.Duration {
+	if v > 0 {
+		return v
+	}
+	return fallback
+}
+
+type errorEnvelope struct {
+	Error apiError `json:"error"`
+}
+type apiError struct {
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	RequestID string `json:"request_id,omitempty"`
+	Retryable bool   `json:"retryable"`
+}
+type requestIDKey struct{}
+
+func (s *Server) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.metrics.inFlight.Add(1)
+		defer s.metrics.inFlight.Add(-1)
+		s.metrics.requests.Add(1)
+		id := strings.TrimSpace(r.Header.Get("X-Request-Id"))
+		if len(id) == 0 || len(id) > 128 {
+			id = randomID("req_")
+		}
+		w.Header().Set("X-Request-Id", id)
+		defer func() {
+			if recover() != nil {
+				writeError(w, r, http.StatusInternalServerError, "ERR_INTERNAL", "internal server error", false)
+			}
+		}()
+		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+		if strings.HasPrefix(r.URL.Path, "/v1/") || (r.URL.Path == "/metrics" && len(s.keys) > 0) {
+			ident, ok := s.authenticate(r)
+			if !ok {
+				writeError(w, r, http.StatusUnauthorized, "ERR_UNAUTHORIZED", "valid bearer token or API key required", false)
+				return
+			}
+			if !authorized(ident.role, r.Method, r.URL.Path) {
+				writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "principal lacks permission for this operation", false)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, ident))
+			if strings.HasPrefix(r.URL.Path, "/v1/") && !s.allow(ident.org+":"+ident.owner) {
+				w.Header().Set("Retry-After", "1")
+				writeError(w, r, http.StatusTooManyRequests, "ERR_RATE_LIMITED", "request rate limit exceeded", true)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func authorized(role, method, path string) bool {
+	if role == "admin" {
+		return true
+	}
+	if path == "/metrics" {
+		return role == "auditor"
+	}
+	if strings.HasPrefix(path, "/v1/runs/") {
+		if method == "GET" {
+			return role == "analyst" || role == "pm" || role == "auditor"
+		}
+		return method == "DELETE" && (role == "analyst" || role == "pm")
+	}
+	if strings.Contains(path, "/stress") {
+		return role == "analyst" || role == "pm"
+	}
+	return role == "analyst" || role == "pm"
+}
+
+func (s *Server) metricsHandler(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	fmt.Fprintf(w, "equilens_http_requests_total %d\nequilens_http_in_flight %d\n", s.metrics.requests.Load(), s.metrics.inFlight.Load())
+}
+func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, "<!doctype html><html><head><meta charset=utf-8><title>Equilens</title></head><body><main><h1>Equilens</h1><p>HTTP API is ready.</p><a href='/healthz'>Health</a></main></body></html>")
+}
+
+func (s *Server) authenticate(r *http.Request) (identity, bool) {
+	if len(s.keys) == 0 {
+		if r.Header.Get("X-API-Key") != "" || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			return identity{}, false
+		}
+		return identity{org: "local", owner: "local", role: "admin"}, true
+	}
+	key := strings.TrimSpace(r.Header.Get("X-API-Key"))
+	if key == "" {
+		h := strings.TrimSpace(r.Header.Get("Authorization"))
+		if strings.HasPrefix(h, "Bearer ") {
+			key = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+		}
+	}
+	d := sha256.Sum256([]byte(key))
+	candidate := "sha256:" + hex.EncodeToString(d[:])
+	for _, k := range s.keys {
+		if subtle.ConstantTimeCompare([]byte(candidate), []byte(k.KeyHash)) == 1 {
+			return identity{org: k.OrgID, owner: k.Name, role: string(k.Role)}, true
+		}
+	}
+	return identity{}, false
+}
+func (s *Server) allow(client string) bool {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.clients[client]
+	if b.updated.IsZero() {
+		b.tokens = float64(s.limit)
+		b.updated = now
+	}
+	b.tokens += now.Sub(b.updated).Seconds() * float64(s.limit) / 60
+	if b.tokens > float64(s.limit) {
+		b.tokens = float64(s.limit)
+	}
+	b.updated = now
+	if b.tokens < 1 {
+		s.clients[client] = b
+		return false
+	}
+	b.tokens--
+	s.clients[client] = b
+	return true
+}
+
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if s.draining.Load() {
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_NOT_READY", "server is draining", true)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+type valuationRequest struct {
+	Ticker string              `json:"ticker"`
+	Async  bool                `json:"async,omitempty"`
+	Inputs valuation.DCFInputs `json:"inputs"`
+}
+
+func (s *Server) valuation(w http.ResponseWriter, r *http.Request) {
+	if !jsonContentType(r) {
+		writeError(w, r, http.StatusUnsupportedMediaType, "ERR_UNSUPPORTED_MEDIA_TYPE", "content type must be application/json", false)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	var req valuationRequest
+	if err := decodeStrict(r.Body, &req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, r, http.StatusRequestEntityTooLarge, "ERR_PAYLOAD_TOO_LARGE", "request body exceeds limit", false)
+		} else {
+			writeError(w, r, http.StatusBadRequest, "ERR_INVALID_JSON", "request body must contain one valid JSON object", false)
+		}
+		return
+	}
+	if req.Ticker == "" {
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "ticker is required", false)
+		return
+	}
+	if req.Async {
+		run, ok := s.enqueue(r.Context(), req)
+		if !ok {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, r, http.StatusServiceUnavailable, "ERR_OVERLOADED", "run store is full", true)
+			return
+		}
+		s.mu.RLock()
+		createdAt := s.runs[run.ID].CreatedAt
+		s.mu.RUnlock()
+		w.Header().Set("Location", "/v1/runs/"+run.ID)
+		writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "pending", "poll_url": "/v1/runs/" + run.ID, "created_at": createdAt})
+		return
+	}
+	if !s.acquire(w, r) {
+		return
+	}
+	defer func() { <-s.semaphore }()
+	result, err := valuation.CalculateDCF(req.Inputs)
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+type varRequest struct {
+	Method         string                `json:"method"`
+	Returns        []float64             `json:"returns"`
+	Confidence     []float64             `json:"confidence_levels"`
+	HorizonDays    int                   `json:"horizon_days"`
+	PortfolioValue float64               `json:"portfolio_value"`
+	Means          []float64             `json:"means,omitempty"`
+	Weights        []float64             `json:"weights,omitempty"`
+	Covariance     [][]float64           `json:"covariance,omitempty"`
+	Simulations    int                   `json:"simulations,omitempty"`
+	Seed           uint64                `json:"seed,omitempty"`
+	Innovations    config.InnovationDist `json:"innovations,omitempty"`
+	DoF            float64               `json:"dof,omitempty"`
+}
+
+type backtestRequest struct {
+	Returns          []float64 `json:"returns"`
+	Dates            []string  `json:"dates"`
+	EstimationWindow int       `json:"estimation_window"`
+	Confidence       float64   `json:"confidence_level"`
+	Method           string    `json:"method"`
+}
+
+func (s *Server) backtest(w http.ResponseWriter, r *http.Request) {
+	var req backtestRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if !s.acquire(w, r) {
+		return
+	}
+	defer func() { <-s.semaphore }()
+	if len(req.Returns) < 4 || len(req.Returns) != len(req.Dates) || req.EstimationWindow < 2 || req.EstimationWindow+2 > len(req.Returns) {
+		writeError(w, r, 400, "ERR_VALIDATION", "returns, dates and a valid estimation_window are required", false)
+		return
+	}
+	pts := make([]risk.ReturnPoint, len(req.Returns))
+	for i := range pts {
+		pts[i] = risk.ReturnPoint{Date: fin.Date(req.Dates[i]), Value: req.Returns[i]}
+	}
+	method := strings.ToLower(req.Method)
+	estimator := risk.HistoricalVaREstimator
+	if method == "parametric" {
+		estimator = risk.ParametricNormalVaREstimator
+	} else if method != "" && method != "historical" {
+		writeError(w, r, 400, "ERR_VALIDATION", "method must be historical or parametric", false)
+		return
+	}
+	res, err := risk.RollingVaRBacktest(risk.ReturnSeries{Kind: risk.ReturnSimple, Points: pts}, req.EstimationWindow, req.Confidence, estimator)
+	if err != nil {
+		writeError(w, r, 422, "ERR_DOMAIN_RULE", "backtest inputs do not satisfy domain requirements", false)
+		return
+	}
+	writeJSON(w, 200, res)
+}
+
+type stressRequest struct {
+	Mode           string                        `json:"mode"`
+	Tickers        []string                      `json:"tickers"`
+	Weights        []float64                     `json:"weights"`
+	Shocks         []risk.FactorShock            `json:"shocks"`
+	Betas          map[string]map[string]float64 `json:"betas"`
+	BetaSource     string                        `json:"beta_source"`
+	PortfolioValue float64                       `json:"portfolio_value"`
+	Returns        map[string]risk.ReturnSeries  `json:"returns"`
+	StartDate      fin.Date                      `json:"start_date"`
+	EndDate        fin.Date                      `json:"end_date"`
+	TargetLoss     float64                       `json:"target_loss"`
+	Sensitivities  []float64                     `json:"sensitivities"`
+	MaxAbsShock    float64                       `json:"max_abs_shock"`
+	Tolerance      float64                       `json:"tolerance"`
+}
+
+func (s *Server) stress(w http.ResponseWriter, r *http.Request) {
+	var req stressRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if !s.acquire(w, r) {
+		return
+	}
+	defer func() { <-s.semaphore }()
+	var result any
+	var err error
+	switch req.Mode {
+	case "historical":
+		result, err = risk.RunHistoricalStress("api", req.Tickers, req.Weights, req.Returns, req.StartDate, req.EndDate, req.PortfolioValue)
+	case "factor":
+		result, err = risk.RunFactorStress("api", req.Tickers, req.Weights, req.Shocks, req.Betas, req.BetaSource, req.PortfolioValue)
+	case "reverse":
+		result, err = risk.RunReverseStress(req.Tickers, req.Weights, req.Sensitivities, req.TargetLoss, req.MaxAbsShock, req.Tolerance)
+	default:
+		writeError(w, r, 400, "ERR_VALIDATION", "mode must be historical, factor, or reverse", false)
+		return
+	}
+	if err != nil {
+		writeError(w, r, 422, "ERR_DOMAIN_RULE", "stress inputs do not satisfy domain requirements", false)
+		return
+	}
+	writeJSON(w, 200, result)
+}
+func decodeRequest(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !jsonContentType(r) {
+		writeError(w, r, 415, "ERR_UNSUPPORTED_MEDIA_TYPE", "content type must be application/json", false)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := decodeStrict(r.Body, v); err != nil {
+		var me *http.MaxBytesError
+		if errors.As(err, &me) {
+			writeError(w, r, 413, "ERR_PAYLOAD_TOO_LARGE", "request body exceeds limit", false)
+		} else {
+			writeError(w, r, 400, "ERR_INVALID_JSON", "request body must contain one valid JSON object", false)
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Server) varRisk(w http.ResponseWriter, r *http.Request) {
+	if !jsonContentType(r) {
+		writeError(w, r, http.StatusUnsupportedMediaType, "ERR_UNSUPPORTED_MEDIA_TYPE", "content type must be application/json", false)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	var req varRequest
+	if err := decodeStrict(r.Body, &req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, r, http.StatusRequestEntityTooLarge, "ERR_PAYLOAD_TOO_LARGE", "request body exceeds limit", false)
+		} else {
+			writeError(w, r, http.StatusBadRequest, "ERR_INVALID_JSON", "request body must contain one valid JSON object", false)
+		}
+		return
+	}
+	methodName := strings.ToLower(req.Method)
+	if (methodName != "monte_carlo" && len(req.Returns) < 2) || len(req.Confidence) == 0 || req.HorizonDays < 1 || req.PortfolioValue < 0 {
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "returns, confidence levels, horizon and portfolio value are required", false)
+		return
+	}
+	if !s.acquire(w, r) {
+		return
+	}
+	defer func() { <-s.semaphore }()
+	var result risk.VaRESResult
+	var err error
+	switch strings.ToLower(req.Method) {
+	case "monte_carlo":
+		n := len(req.Means)
+		if n == 0 || len(req.Weights) != n || len(req.Covariance) != n {
+			writeError(w, r, 400, "ERR_VALIDATION", "means, weights and square covariance are required for monte_carlo", false)
+			return
+		}
+		flat := make([]float64, 0, n*n)
+		for _, row := range req.Covariance {
+			if len(row) != n {
+				writeError(w, r, 400, "ERR_VALIDATION", "covariance must be square", false)
+				return
+			}
+			flat = append(flat, row...)
+		}
+		var cov linalg.Matrix
+		cov, err = linalg.NewMatrix(n, n, flat)
+		if err == nil {
+			result, err = risk.MonteCarloVaRES(r.Context(), risk.MonteCarloVaRESConfig{Means: req.Means, Weights: req.Weights, Covariance: cov, Simulations: req.Simulations, HorizonDays: req.HorizonDays, Confidences: req.Confidence, PortfolioValue: req.PortfolioValue, Innovations: req.Innovations, DoF: req.DoF, Seed: req.Seed})
+		}
+	case "historical":
+		points := make([]risk.ReturnPoint, len(req.Returns))
+		for i, v := range req.Returns {
+			points[i].Value = v
+		}
+		result, err = risk.HistoricalVaRES(risk.ReturnSeries{Kind: risk.ReturnSimple, Points: points}, req.Confidence, req.HorizonDays, req.PortfolioValue)
+	case "parametric", "parametric_normal":
+		result, err = risk.ParametricNormalVaRES(req.Returns, req.Confidence, req.HorizonDays, req.PortfolioValue)
+	case "cornish_fisher":
+		result, err = risk.CornishFisherVaRES(req.Returns, req.Confidence, req.HorizonDays, req.PortfolioValue)
+	default:
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "method must be historical, parametric, or cornish_fisher", false)
+		return
+	}
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) enqueue(parent context.Context, req valuationRequest) (*runRecord, bool) {
+	now := time.Now().UTC()
+	id := randomID("run_")
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case s.semaphore <- struct{}{}:
+	default:
+		cancel()
+		return nil, false
+	}
+	s.pruneLocked(now)
+	if len(s.runs) >= s.maxRuns {
+		cancel()
+		return nil, false
+	}
+	ident, _ := parent.Value(identityKey{}).(identity)
+	rec := &runRecord{ID: id, Status: "pending", CreatedAt: now, UpdatedAt: now, cancel: cancel, OrgID: ident.org, OwnerID: ident.owner}
+	s.runs[id] = rec
+	s.jobs.Add(1)
+	go func() {
+		defer s.jobs.Done()
+		defer func() { <-s.semaphore }()
+		s.mu.Lock()
+		if rec.Status != "pending" {
+			s.mu.Unlock()
+			return
+		}
+		rec.Status = "running"
+		rec.UpdatedAt = time.Now().UTC()
+		s.mu.Unlock()
+		result, err := valuation.CalculateDCF(req.Inputs)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		rec.UpdatedAt = time.Now().UTC()
+		rec.cancel = nil
+		if ctx.Err() != nil {
+			rec.Status = "cancelled"
+		} else if err != nil {
+			rec.Status = "failed"
+			rec.Error = "valuation failed"
+		} else {
+			rec.Status = "succeeded"
+			rec.Result = &result
+		}
+	}()
+	return rec, true
+}
+
+func (s *Server) acquire(w http.ResponseWriter, r *http.Request) bool {
+	select {
+	case s.semaphore <- struct{}{}:
+		return true
+	default:
+		w.Header().Set("Retry-After", "1")
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_OVERLOADED", "calculation capacity is full", true)
+		return false
+	}
+}
+
+func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	s.pruneLocked(time.Now().UTC())
+	rec := s.runs[r.PathValue("id")]
+	s.mu.Unlock()
+	if rec == nil || !sameTenant(r, rec) {
+		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+		return
+	}
+	s.mu.RLock()
+	copy := *rec
+	s.mu.RUnlock()
+	copy.cancel = nil
+	writeJSON(w, http.StatusOK, copy)
+}
+func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.runs[r.PathValue("id")]
+	if rec == nil || !sameTenant(r, rec) {
+		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+		return
+	}
+	if rec.cancel != nil {
+		rec.cancel()
+		rec.Status = "cancelled"
+		rec.UpdatedAt = time.Now().UTC()
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"run_id": rec.ID, "status": rec.Status})
+}
+func sameTenant(r *http.Request, rec *runRecord) bool {
+	ident, _ := r.Context().Value(identityKey{}).(identity)
+	return rec.OrgID == ident.org
+}
+func (s *Server) pruneLocked(now time.Time) {
+	for id, r := range s.runs {
+		if now.Sub(r.UpdatedAt) > s.retention && r.Status != "pending" && r.Status != "running" {
+			delete(s.runs, id)
+		}
+	}
+}
+
+func decodeStrict(r io.Reader, v any) error {
+	d := json.NewDecoder(r)
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return errors.New("multiple JSON values")
+		}
+		return err
+	}
+	return nil
+}
+func jsonContentType(r *http.Request) bool {
+	return strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]), "application/json")
+}
+func writeError(w http.ResponseWriter, r *http.Request, status int, code, message string, retryable bool) {
+	id, _ := r.Context().Value(requestIDKey{}).(string)
+	writeJSON(w, status, errorEnvelope{Error: apiError{Code: code, Message: message, RequestID: id, Retryable: retryable}})
+}
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func randomID(prefix string) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return prefix + time.Now().UTC().Format("20060102150405.000000000")
+	}
+	return prefix + hex.EncodeToString(b[:])
+}
+
+// Address returns the configured listener address.
+func (s *Server) Address() net.Addr {
+	if s.http.Addr == "" {
+		return nil
+	}
+	a, _ := net.ResolveTCPAddr("tcp", s.http.Addr)
+	return a
+}

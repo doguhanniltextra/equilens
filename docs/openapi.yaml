@@ -1,0 +1,166 @@
+openapi: 3.0.3
+info:
+  title: Equilens API
+  version: 1.0.0
+  description: Versioned HTTP API for deterministic valuation and portfolio risk calculations.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /:
+    get:
+      summary: Local UI shell (enabled with serve_ui)
+      responses:
+        '200': { description: UI landing page }
+  /healthz:
+    get:
+      summary: Liveness probe
+      responses:
+        '200': { description: Process is alive }
+  /readyz:
+    get:
+      summary: Readiness probe
+      responses:
+        '200': { description: Ready }
+        '503': { description: Draining, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses:
+        '200': { description: Prometheus text exposition }
+  /v1/valuations:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
+      summary: Calculate DCF valuation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticker, inputs]
+              properties:
+                ticker: { type: string }
+                async: { type: boolean, default: false }
+                inputs: { type: object, description: valuation.DCFInputs JSON representation }
+      responses:
+        '200': { description: Completed DCF result }
+        '202': { description: Async DCF accepted; Location points to run resource }
+        '400': { description: Invalid JSON or request }
+        '401': { description: Authentication required }
+        '413': { description: Request body exceeds 2 MiB }
+        '415': { description: application/json required }
+        '422': { description: DCF domain rule failed }
+        '429': { description: Rate limit exceeded }
+  /v1/risk/var:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
+      summary: Calculate historical, parametric, Cornish-Fisher, or Monte Carlo VaR and expected shortfall
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method, returns, confidence_levels, horizon_days]
+              properties:
+                method: { type: string, enum: [historical, parametric, parametric_normal, cornish_fisher, monte_carlo] }
+                returns: { type: array, items: { type: number } }
+                confidence_levels: { type: array, items: { type: number } }
+                horizon_days: { type: integer, minimum: 1 }
+                portfolio_value: { type: number, minimum: 0 }
+                means: { type: array, items: { type: number } }
+                weights: { type: array, items: { type: number } }
+                covariance: { type: array, items: { type: array, items: { type: number } } }
+                simulations: { type: integer, minimum: 2 }
+                seed: { type: integer, minimum: 0 }
+                innovations: { type: string, enum: [normal, student_t] }
+                dof: { type: number }
+      responses:
+        '200': { description: VaR / ES result }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '422': { description: Calculation rejected by risk domain }
+  /v1/risk/backtest:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
+      summary: Rolling out-of-sample VaR backtest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [returns, dates, estimation_window, confidence_level]
+              properties:
+                returns: { type: array, items: { type: number } }
+                dates: { type: array, items: { type: string, format: date } }
+                estimation_window: { type: integer, minimum: 2 }
+                confidence_level: { type: number, exclusiveMinimum: 0, exclusiveMaximum: 1 }
+                method: { type: string, enum: [historical, parametric] }
+      responses:
+        '200': { description: Coverage tests and traffic-light result }
+        '400': { description: Invalid request }
+        '422': { description: Risk calculation failed }
+  /v1/risk/stress:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
+      summary: Factor or reverse stress calculation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, tickers, weights]
+              properties:
+                mode: { type: string, enum: [historical, factor, reverse] }
+                tickers: { type: array, items: { type: string } }
+                weights: { type: array, items: { type: number } }
+                shocks: { type: array, items: { type: object } }
+                betas: { type: object }
+                beta_source: { type: string }
+                portfolio_value: { type: number, minimum: 0 }
+                returns: { type: object, additionalProperties: { type: object } }
+                start_date: { type: string, format: date }
+                end_date: { type: string, format: date }
+                target_loss: { type: number }
+                sensitivities: { type: array, items: { type: number } }
+                max_abs_shock: { type: number }
+                tolerance: { type: number }
+      responses:
+        '200': { description: Stress result }
+        '400': { description: Invalid request }
+        '422': { description: Stress calculation failed }
+  /v1/runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
+      summary: Get async run status and DCF result, scoped to tenant
+      responses:
+        '200': { description: Run state }
+        '401': { description: Authentication required }
+        '404': { description: Run missing or belongs to another tenant }
+    delete:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
+      summary: Cancel an async run, scoped to tenant
+      responses:
+        '200': { description: Current run state }
+        '404': { description: Run missing or belongs to another tenant }
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer }
+    ApiKeyAuth: { type: apiKey, in: header, name: X-API-Key }
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retryable]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+            retryable: { type: boolean }
