@@ -280,10 +280,14 @@ func mapHeader(header []string, required []string) (map[string]int, error) {
 		}
 		idx[norm] = i
 	}
+	missing := make([]string, 0)
 	for _, req := range required {
 		if _, ok := idx[req]; !ok {
-			return nil, fmt.Errorf("%w: missing required CSV column %q", data.ErrInvalidData, req)
+			missing = append(missing, req)
 		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("%w: missing required CSV columns: %s", data.ErrInvalidData, strings.Join(missing, ", "))
 	}
 	return idx, nil
 }

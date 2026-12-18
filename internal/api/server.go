@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,6 +68,8 @@ type Server struct {
 	metrics       metricSet
 	enableUI      bool
 	uiOIDC        *config.OIDCConfig
+	uiAuthMode    config.AuthMode
+	datasets      map[string]importedDataset
 	draining      atomic.Bool
 }
 
@@ -132,10 +135,11 @@ func New(opts Options) (*Server, error) {
 	if workers < 4 {
 		workers = 4
 	}
-	s := &Server{runs: make(map[string]*runRecord), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
+	s := &Server{runs: make(map[string]*runRecord), datasets: make(map[string]importedDataset), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
 	if opts.Config.Auth.Mode == config.AuthModeOIDC {
 		s.uiOIDC = opts.Config.Auth.OIDC
 	}
+	s.uiAuthMode = opts.Config.Auth.Mode
 	if opts.Config.Audit.Enabled {
 		s.auditSink = audit.NewFileSink(opts.Config.Audit.Sink)
 		s.strictAudit = true
@@ -147,7 +151,11 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("POST /v1/valuations", s.valuation)
+	mux.HandleFunc("POST /v1/imports", s.importData)
+	mux.HandleFunc("GET /v1/imports", s.listImports)
+	mux.HandleFunc("GET /v1/me", s.me)
 	mux.HandleFunc("POST /v1/risk/var", s.varRisk)
+	mux.HandleFunc("POST /v1/risk/dashboard", s.riskDashboard)
 	mux.HandleFunc("POST /v1/risk/backtest", s.backtest)
 	mux.HandleFunc("POST /v1/risk/stress", s.stress)
 	mux.HandleFunc("GET /v1/runs/{id}", s.getRun)
@@ -251,7 +259,9 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			}
 			r = r.WithContext(auth.WithPrincipal(r.Context(), principal))
 			r = r.WithContext(context.WithValue(r.Context(), identityKey{}, ident))
-			if strings.HasPrefix(r.URL.Path, "/v1/") && !s.allow(ident.org+":"+ident.owner) {
+			// Read-only catalog and run-status requests are frequent UI polling
+			// operations. Keep the quota for requests that start or change work.
+			if strings.HasPrefix(r.URL.Path, "/v1/") && r.Method != http.MethodGet && !s.allow(ident.org+":"+ident.owner) {
 				w.Header().Set("Retry-After", "1")
 				writeError(w, r, http.StatusTooManyRequests, "ERR_RATE_LIMITED", "request rate limit exceeded", true)
 				return
@@ -345,6 +355,9 @@ func routeTemplate(r *http.Request) string {
 }
 
 func authorized(role, method, path string) bool {
+	if path == "/v1/me" {
+		return method == http.MethodGet && (role == "analyst" || role == "pm" || role == "auditor" || role == "admin")
+	}
 	if path == "/metrics" {
 		return method == http.MethodGet && (role == "auditor" || role == "admin")
 	}
@@ -354,7 +367,10 @@ func authorized(role, method, path string) bool {
 		}
 		return method == http.MethodDelete && (role == "analyst" || role == "pm" || role == "admin")
 	}
-	if path == "/v1/valuations" || path == "/v1/risk/var" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
+	if path == "/v1/imports" {
+		return (method == http.MethodGet || method == http.MethodPost) && (role == "analyst" || role == "pm" || role == "admin")
+	}
+	if path == "/v1/valuations" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
 		return method == http.MethodPost && (role == "analyst" || role == "pm" || role == "admin")
 	}
 	return false
@@ -374,13 +390,24 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) uiConfig(w http.ResponseWriter, _ *http.Request) {
-	if s.uiOIDC == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"auth_mode": "none"})
+	if s.uiAuthMode != config.AuthModeOIDC {
+		writeJSON(w, http.StatusOK, map[string]any{"auth_mode": s.uiAuthMode})
 		return
 	}
 	clientID := s.uiOIDC.ClientID
-	if clientID == "" { clientID = s.uiOIDC.Audience }
+	if clientID == "" {
+		clientID = s.uiOIDC.Audience
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"auth_mode": "oidc", "issuer_url": s.uiOIDC.IssuerURL, "client_id": clientID})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.FromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "ERR_UNAUTHORIZED", "authentication required", false)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"subject": p.Subject, "org_id": p.OrgID, "role": p.Role, "auth_method": p.AuthMethod})
 }
 
 func (s *Server) allow(client string) bool {
@@ -481,11 +508,58 @@ func makeDCFReport(req valuationRequest, result valuation.DCFResult, runID strin
 	r.Warnings = append(r.Warnings, result.Valuation.Warnings...)
 	r.ExecutiveSummary = report.Section{ID: "executive_summary", Title: "Executive Summary", Available: true, Metrics: []report.MetricRow{{Label: "Per-share value", Value: fmt.Sprintf("%.6g", result.Valuation.PerShare), Currency: string(result.Valuation.Currency)}, {Label: "Equity value", Value: fmt.Sprintf("%.6g", result.Valuation.EquityValue), Currency: string(result.Valuation.Currency)}}}
 	r.DCFBreakdown = report.Section{ID: "dcf_breakdown", Title: "DCF Breakdown", Available: true, Note: "Detailed forecast is included in result.", Metrics: []report.MetricRow{{Label: "Enterprise value", Value: fmt.Sprintf("%.6g", result.Valuation.EnterpriseValue), Currency: string(result.Valuation.Currency)}, {Label: "Present value of terminal value", Value: fmt.Sprintf("%.6g", result.PresentValueOfTerminal), Currency: string(result.Valuation.Currency)}}}
+	inputs := req.Inputs
+	add := func(name string, value float64, unit string) {
+		r.Assumptions = append(r.Assumptions, report.Assumption{Name: name, Value: strconv.FormatFloat(value, 'g', -1, 64), Unit: unit, Source: "API input"})
+	}
+	addDriver := func(name string, driver config.DriverSpec, unit string) {
+		value := driverSummary(driver)
+		r.Assumptions = append(r.Assumptions, report.Assumption{Name: name, Value: value, Unit: unit, Source: "API input"})
+	}
+	add("Base revenue", inputs.BaseRevenue, string(inputs.Currency))
+	addDriver("Revenue growth", inputs.Config.Drivers.RevenueGrowth, "annual decimal")
+	add("Terminal growth", inputs.Config.Terminal.Growth, "annual decimal")
+	addDriver("EBIT margin", inputs.Config.Drivers.EBITMargin, "revenue fraction")
+	addDriver("D&A / sales", inputs.Config.Drivers.DAToSales, "revenue fraction")
+	add("Tax rate", inputs.TaxRate, "fraction")
+	addDriver("CapEx / sales", inputs.Config.Drivers.CapexToSales, "revenue fraction")
+	addDriver("NWC / sales", inputs.Config.Drivers.NWCToSales, "revenue fraction")
+	add("Discount rate", inputs.DiscountRate, "annual decimal")
+	add("Debt", inputs.Debt, string(inputs.Currency))
+	add("Cash", inputs.Cash, string(inputs.Currency))
+	add("Minority interest", inputs.MinorityInterest, string(inputs.Currency))
+	add("Preferred equity", inputs.PreferredEquity, string(inputs.Currency))
+	add("Diluted shares", inputs.DilutedShares, "shares")
+	add("Forecast years", float64(inputs.Config.ForecastYears), "years")
+	add("Fade years", float64(inputs.Config.FadeYears), "years")
+	r.Assumptions = append(r.Assumptions,
+		report.Assumption{Name: "Cash flow", Value: string(inputs.CashFlow), Source: "API input"},
+		report.Assumption{Name: "Terminal method", Value: string(inputs.Config.Terminal.Method), Source: "API input"},
+		report.Assumption{Name: "Mid-year convention", Value: strconv.FormatBool(inputs.Config.MidYearConvention), Source: "API input"},
+	)
 	return r
+}
+
+func driverSummary(driver config.DriverSpec) string {
+	if driver.Constant != nil {
+		return strconv.FormatFloat(*driver.Constant, 'g', -1, 64)
+	}
+	if len(driver.Values) > 0 {
+		values := make([]string, len(driver.Values))
+		for i, value := range driver.Values {
+			values[i] = strconv.FormatFloat(value, 'g', -1, 64)
+		}
+		return strings.Join(values, ", ")
+	}
+	if driver.Start != nil && driver.End != nil {
+		return strconv.FormatFloat(*driver.Start, 'g', -1, 64) + " → " + strconv.FormatFloat(*driver.End, 'g', -1, 64)
+	}
+	return "not supplied"
 }
 
 type varRequest struct {
 	Method         string                `json:"method"`
+	DatasetID      string                `json:"dataset_id,omitempty"`
 	Returns        []float64             `json:"returns"`
 	Confidence     []float64             `json:"confidence_levels"`
 	HorizonDays    int                   `json:"horizon_days"`
@@ -505,6 +579,118 @@ type backtestRequest struct {
 	EstimationWindow int       `json:"estimation_window"`
 	Confidence       float64   `json:"confidence_level"`
 	Method           string    `json:"method"`
+}
+
+type dashboardRequest struct {
+	DatasetID        string    `json:"dataset_id,omitempty"`
+	Returns          []float64 `json:"returns,omitempty"`
+	Dates            []string  `json:"dates,omitempty"`
+	Confidence       float64   `json:"confidence_level"`
+	Horizon          int       `json:"horizon_days"`
+	PortfolioValue   float64   `json:"portfolio_value"`
+	EstimationWindow int       `json:"estimation_window,omitempty"`
+	Method           string    `json:"method,omitempty"`
+	PeriodsPerYear   int       `json:"periods_per_year,omitempty"`
+}
+
+func (s *Server) riskDashboard(w http.ResponseWriter, r *http.Request) {
+	if !jsonContentType(r) {
+		writeError(w, r, http.StatusUnsupportedMediaType, "ERR_UNSUPPORTED_MEDIA_TYPE", "content type must be application/json", false)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	var req dashboardRequest
+	if err := decodeStrict(r.Body, &req); err != nil {
+		writeError(w, r, http.StatusBadRequest, "ERR_INVALID_JSON", "request body must contain one valid JSON object", false)
+		return
+	}
+	if req.DatasetID != "" {
+		ident, _ := r.Context().Value(identityKey{}).(identity)
+		s.mu.RLock()
+		ds, ok := s.datasets[req.DatasetID]
+		s.mu.RUnlock()
+		if !ok || ds.Owner != ident.org+":"+ident.owner || ds.Kind != "prices" {
+			writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
+			return
+		}
+		series, err := risk.ComputeReturns(ds.Prices, risk.ReturnSimple)
+		if err != nil {
+			writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+			return
+		}
+		req.Returns, req.Dates = series.Values(), make([]string, len(series.Points))
+		for i, p := range series.Points {
+			req.Dates[i] = string(p.Date)
+		}
+	}
+	if len(req.Returns) < 2 || (len(req.Dates) != 0 && len(req.Dates) != len(req.Returns)) || req.Confidence <= 0 || req.Confidence >= 1 || req.Horizon < 1 || req.PortfolioValue <= 0 {
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "returns, confidence_level, horizon_days and positive portfolio_value are required", false)
+		return
+	}
+	if !s.acquire(w, r) {
+		return
+	}
+	defer func() { <-s.semaphore }()
+	if len(req.Dates) == 0 {
+		start := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		req.Dates = make([]string, len(req.Returns))
+		for i := range req.Dates {
+			req.Dates[i] = start.AddDate(0, 0, i).Format("2006-01-02")
+		}
+	}
+	pts := make([]risk.ReturnPoint, len(req.Returns))
+	for i, v := range req.Returns {
+		pts[i] = risk.ReturnPoint{Date: fin.Date(req.Dates[i]), Value: v}
+	}
+	series := risk.ReturnSeries{Kind: risk.ReturnSimple, Points: pts}
+	varResult, err := risk.HistoricalVaRES(series, []float64{req.Confidence}, req.Horizon, req.PortfolioValue)
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+		return
+	}
+	drawdown, err := risk.ComputeDrawdownFromReturns(series, req.PortfolioValue, 5)
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+		return
+	}
+	ppy := req.PeriodsPerYear
+	if ppy == 0 {
+		ppy = 252
+	}
+	ratios, err := risk.ComputePerformanceRatios(series, risk.RatiosConfig{PeriodsPerYear: ppy})
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+		return
+	}
+	response := map[string]any{"var": varResult, "drawdown": drawdown, "performance": ratios}
+	window := req.EstimationWindow
+	if window == 0 {
+		window = mathMinInt(252, len(req.Returns)-2)
+	}
+	if window >= 2 && window+2 <= len(req.Returns) {
+		method := strings.ToLower(req.Method)
+		estimator := risk.HistoricalVaREstimator
+		if method == "parametric" {
+			estimator = risk.ParametricNormalVaREstimator
+		} else if method != "" && method != "historical" {
+			writeError(w, r, 400, "ERR_VALIDATION", "method must be historical or parametric", false)
+			return
+		}
+		bt, e := risk.RollingVaRBacktest(series, window, req.Confidence, estimator)
+		if e != nil {
+			writeError(w, r, 422, "ERR_DOMAIN_RULE", e.Error(), false)
+			return
+		}
+		response["backtest"] = bt
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func mathMinInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func (s *Server) backtest(w http.ResponseWriter, r *http.Request) {
@@ -618,6 +804,22 @@ func (s *Server) varRisk(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusBadRequest, "ERR_INVALID_JSON", "request body must contain one valid JSON object", false)
 		}
 		return
+	}
+	if req.DatasetID != "" {
+		ident, _ := r.Context().Value(identityKey{}).(identity)
+		s.mu.RLock()
+		ds, ok := s.datasets[req.DatasetID]
+		s.mu.RUnlock()
+		if !ok || ds.Owner != ident.org+":"+ident.owner || len(ds.Prices) < 2 {
+			writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
+			return
+		}
+		series, err := risk.ComputeReturns(ds.Prices, risk.ReturnSimple)
+		if err != nil {
+			writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+			return
+		}
+		req.Returns = series.Values()
 	}
 	methodName := strings.ToLower(req.Method)
 	if (methodName != "monte_carlo" && len(req.Returns) < 2) || len(req.Confidence) == 0 || req.HorizonDays < 1 || req.PortfolioValue < 0 {

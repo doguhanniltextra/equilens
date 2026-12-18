@@ -4,6 +4,7 @@ package audit
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -37,6 +38,11 @@ func NewFileSink(path string) *FileSink { return &FileSink{path: path} }
 func (s *FileSink) Write(e Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if dir := filepath.Dir(s.path); dir != "." {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+	}
 	f, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return err

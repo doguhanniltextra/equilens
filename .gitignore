@@ -6,5 +6,6 @@ actions-runner/
 .aider*
 *:Zone.Identifier
 bin/
+out/
 web/node_modules/
 web/tsconfig.tsbuildinfo
