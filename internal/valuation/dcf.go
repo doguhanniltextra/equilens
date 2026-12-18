@@ -25,29 +25,29 @@ const (
 // because the configured EBITDA multiple implies enterprise value and no
 // terminal debt bridge is supplied.
 type DCFInputs struct {
-	Config                     config.DCFConfig
-	CashFlow                   CashFlowType
-	Currency                   fin.Currency
-	CashFlowBasis              fin.InflationBasis
-	DiscountBasis              fin.InflationBasis
-	HistoricalBasis            fin.InflationBasis
-	BaseRevenue                float64
-	BaseNWCToSales             *float64
-	TaxRate                    float64
-	DiscountRate               float64
-	CostOfEquity               float64
-	Debt                       float64
-	Cash                       float64
-	MinorityInterest           float64
-	PreferredEquity            float64
-	NonOperatingAssets         float64
-	DilutedShares              float64
-	Interest                   []float64
-	NetBorrowing               []float64
-	LongRunGDPGrowth           *float64
-	ROIC                       *float64
-	ReinvestmentRate           *float64
-	GrowthConsistencyTolerance float64
+	Config                     config.DCFConfig   `json:"config"`
+	CashFlow                   CashFlowType       `json:"cash_flow"`
+	Currency                   fin.Currency       `json:"currency"`
+	CashFlowBasis              fin.InflationBasis `json:"cash_flow_basis,omitempty"`
+	DiscountBasis              fin.InflationBasis `json:"discount_basis,omitempty"`
+	HistoricalBasis            fin.InflationBasis `json:"historical_basis,omitempty"`
+	BaseRevenue                float64            `json:"base_revenue"`
+	BaseNWCToSales             *float64           `json:"base_nwc_to_sales,omitempty"`
+	TaxRate                    float64            `json:"tax_rate"`
+	DiscountRate               float64            `json:"discount_rate"`
+	CostOfEquity               float64            `json:"cost_of_equity,omitempty"`
+	Debt                       float64            `json:"debt,omitempty"`
+	Cash                       float64            `json:"cash,omitempty"`
+	MinorityInterest           float64            `json:"minority_interest,omitempty"`
+	PreferredEquity            float64            `json:"preferred_equity,omitempty"`
+	NonOperatingAssets         float64            `json:"non_operating_assets,omitempty"`
+	DilutedShares              float64            `json:"diluted_shares"`
+	Interest                   []float64          `json:"interest,omitempty"`
+	NetBorrowing               []float64          `json:"net_borrowing,omitempty"`
+	LongRunGDPGrowth           *float64           `json:"long_run_gdp_growth,omitempty"`
+	ROIC                       *float64           `json:"roic,omitempty"`
+	ReinvestmentRate           *float64           `json:"reinvestment_rate,omitempty"`
+	GrowthConsistencyTolerance float64            `json:"growth_consistency_tolerance,omitempty"`
 }
 
 // MaxDCFYears bounds caller-controlled forecast allocations and work. A

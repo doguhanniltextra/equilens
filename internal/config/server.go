@@ -69,16 +69,19 @@ type AuthConfig struct {
 type OIDCConfig struct {
 	IssuerURL string `json:"issuer_url" yaml:"issuer_url"`
 	Audience  string `json:"audience" yaml:"audience"`
+	ClientID  string `json:"client_id,omitempty" yaml:"client_id,omitempty"`
 	RoleClaim string `json:"role_claim" yaml:"role_claim"`
 }
 
 // APIKeyConfig defines a machine-to-machine API key entry.
 // KeyHash must store a SHA-256 digest prefixed with "sha256:", never plaintext.
 type APIKeyConfig struct {
-	Name    string `json:"name" yaml:"name"`
-	KeyHash string `json:"key_hash" yaml:"key_hash"`
-	OrgID   string `json:"org_id" yaml:"org_id"`
-	Role    Role   `json:"role" yaml:"role"`
+	Name       string   `json:"name" yaml:"name"`
+	KeyHash    string   `json:"key_hash" yaml:"key_hash"`
+	OrgID      string   `json:"org_id" yaml:"org_id"`
+	Role       Role     `json:"role" yaml:"role"`
+	Scopes     []string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	Portfolios []string `json:"portfolios,omitempty" yaml:"portfolios,omitempty"`
 }
 
 // AuditConfig configures immutable calculation audit logging.

@@ -41,10 +41,6 @@ func TestUILoopbackGuard(t *testing.T) {
 	if code != cli.ExitUsageError || !strings.Contains(errOut, "non-loopback") {
 		t.Fatalf("ui non-loopback got code=%d err=%q", code, errOut)
 	}
-	code, _, errOut = runCLI("ui", "--addr", "127.0.0.1:8080", "--no-open")
-	if code != cli.ExitRuntimeError || !strings.Contains(errOut, "not yet built") {
-		t.Fatalf("ui loopback got code=%d err=%q", code, errOut)
-	}
 }
 
 func TestOverwritePolicyAndExplain(t *testing.T) {

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"net"
@@ -23,7 +25,9 @@ import (
 	"github.com/equilens/equilens/internal/config"
 	"github.com/equilens/equilens/internal/fin"
 	"github.com/equilens/equilens/internal/mathx/linalg"
+	"github.com/equilens/equilens/internal/report"
 	"github.com/equilens/equilens/internal/risk"
+	webui "github.com/equilens/equilens/internal/ui"
 	"github.com/equilens/equilens/internal/valuation"
 )
 
@@ -62,6 +66,7 @@ type Server struct {
 	semaphore     chan struct{}
 	metrics       metricSet
 	enableUI      bool
+	uiOIDC        *config.OIDCConfig
 	draining      atomic.Bool
 }
 
@@ -71,6 +76,7 @@ type runRecord struct {
 	CreatedAt time.Time            `json:"created_at"`
 	UpdatedAt time.Time            `json:"updated_at"`
 	Result    *valuation.DCFResult `json:"result,omitempty"`
+	Report    *report.Report       `json:"report,omitempty"`
 	Error     string               `json:"error,omitempty"`
 	cancel    context.CancelFunc
 	OrgID     string `json:"-"`
@@ -127,6 +133,9 @@ func New(opts Options) (*Server, error) {
 		workers = 4
 	}
 	s := &Server{runs: make(map[string]*runRecord), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
+	if opts.Config.Auth.Mode == config.AuthModeOIDC {
+		s.uiOIDC = opts.Config.Auth.OIDC
+	}
 	if opts.Config.Audit.Enabled {
 		s.auditSink = audit.NewFileSink(opts.Config.Audit.Sink)
 		s.strictAudit = true
@@ -145,7 +154,8 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("DELETE /v1/runs/{id}", s.deleteRun)
 	mux.HandleFunc("GET /metrics", s.metricsHandler)
 	if s.enableUI {
-		mux.HandleFunc("GET /", s.ui)
+		mux.HandleFunc("GET /ui-config", s.uiConfig)
+		mux.Handle("GET /", webui.Handler())
 	}
 	s.http = &http.Server{Addr: addr, Handler: s.middleware(mux), ReadHeaderTimeout: duration(opts.ReadHeaderTimeout, 5*time.Second), ReadTimeout: duration(opts.ReadTimeout, 30*time.Second), WriteTimeout: duration(opts.WriteTimeout, 60*time.Second), IdleTimeout: duration(opts.IdleTimeout, 120*time.Second)}
 	return s, nil
@@ -197,6 +207,7 @@ type apiError struct {
 	Retryable bool   `json:"retryable"`
 }
 type requestIDKey struct{}
+type auditHashKey struct{}
 
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -214,14 +225,27 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			}
 		}()
 		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id))
+		requestHasher := sha256.New()
+		if r.Body != nil {
+			r.Body = io.NopCloser(io.TeeReader(r.Body, requestHasher))
+		}
+		r = r.WithContext(context.WithValue(r.Context(), auditHashKey{}, requestHasher))
 		if strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == "/metrics" {
 			principal, authErr := s.authenticator.Authenticate(r)
 			if authErr != nil {
+				if !s.auditDenied(r, id, http.StatusUnauthorized) && s.strictAudit {
+					writeError(w, r, 500, "ERR_INTERNAL", "audit write failed", false)
+					return
+				}
 				writeError(w, r, http.StatusUnauthorized, "ERR_UNAUTHORIZED", "valid bearer token or API key required", false)
 				return
 			}
 			ident := identity{org: principal.OrgID, owner: principal.Subject, role: string(principal.Role)}
 			if !authorized(ident.role, r.Method, r.URL.Path) {
+				if !s.auditDenied(r, id, http.StatusForbidden) && s.strictAudit {
+					writeError(w, r, 500, "ERR_INTERNAL", "audit write failed", false)
+					return
+				}
 				writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "principal lacks permission for this operation", false)
 				return
 			}
@@ -248,7 +272,16 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		if r.Context().Err() != nil {
 			outcome = "cancelled"
 		}
-		event := audit.Event{Timestamp: time.Now().UTC(), RequestID: id, Subject: p.Subject, OrgID: p.OrgID, Role: string(p.Role), AuthMethod: p.AuthMethod, Action: r.Method + " " + routeTemplate(r), Outcome: outcome, StatusCode: rec.status, DurationMS: time.Since(started).Milliseconds()}
+		hasher, _ := r.Context().Value(auditHashKey{}).(hash.Hash)
+		cfgHash, traceHash := "", ""
+		if hasher != nil {
+			cfgHash = hex.EncodeToString(hasher.Sum(nil))
+		}
+		if rec.body.Len() > 0 {
+			digest := sha256.Sum256(rec.body.Bytes())
+			traceHash = hex.EncodeToString(digest[:])
+		}
+		event := audit.Event{Timestamp: time.Now().UTC(), RequestID: id, Subject: p.Subject, OrgID: p.OrgID, Role: string(p.Role), AuthMethod: p.AuthMethod, Action: r.Method + " " + routeTemplate(r), Outcome: outcome, StatusCode: rec.status, DurationMS: time.Since(started).Milliseconds(), ConfigHash: cfgHash, TraceDigest: traceHash, Workers: cap(s.semaphore), SoftwareVersion: "dev"}
 		if err := s.auditSink.Write(event); err != nil {
 			slog.Error("audit event write failed", "request_id", id, "error", err)
 			if s.strictAudit {
@@ -267,6 +300,17 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.WriteHeader(status)
 		_, _ = w.Write(rec.body.Bytes())
 	})
+}
+
+func (s *Server) auditDenied(r *http.Request, id string, status int) bool {
+	if s.auditSink == nil || !strings.HasPrefix(r.URL.Path, "/v1/") {
+		return true
+	}
+	err := s.auditSink.Write(audit.Event{Timestamp: time.Now().UTC(), RequestID: id, Action: r.Method + " " + routeTemplate(r), Outcome: "denied", StatusCode: status})
+	if err != nil {
+		slog.Error("audit event write failed", "request_id", id, "error", err)
+	}
+	return err == nil
 }
 
 type responseCapture struct {
@@ -301,22 +345,19 @@ func routeTemplate(r *http.Request) string {
 }
 
 func authorized(role, method, path string) bool {
-	if role == "admin" {
-		return true
-	}
 	if path == "/metrics" {
-		return role == "auditor"
+		return method == http.MethodGet && (role == "auditor" || role == "admin")
 	}
 	if strings.HasPrefix(path, "/v1/runs/") {
-		if method == "GET" {
-			return role == "analyst" || role == "pm" || role == "auditor"
+		if method == http.MethodGet {
+			return role == "analyst" || role == "pm" || role == "auditor" || role == "admin"
 		}
-		return method == "DELETE" && (role == "analyst" || role == "pm")
+		return method == http.MethodDelete && (role == "analyst" || role == "pm" || role == "admin")
 	}
-	if strings.Contains(path, "/stress") {
-		return role == "analyst" || role == "pm"
+	if path == "/v1/valuations" || path == "/v1/risk/var" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
+		return method == http.MethodPost && (role == "analyst" || role == "pm" || role == "admin")
 	}
-	return role == "analyst" || role == "pm"
+	return false
 }
 
 func (s *Server) metricsHandler(w http.ResponseWriter, _ *http.Request) {
@@ -330,6 +371,16 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = io.WriteString(w, "<!doctype html><html><head><meta charset=utf-8><title>Equilens</title></head><body><main><h1>Equilens</h1><p>HTTP API is ready.</p><a href='/healthz'>Health</a></main></body></html>")
+}
+
+func (s *Server) uiConfig(w http.ResponseWriter, _ *http.Request) {
+	if s.uiOIDC == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"auth_mode": "none"})
+		return
+	}
+	clientID := s.uiOIDC.ClientID
+	if clientID == "" { clientID = s.uiOIDC.Audience }
+	writeJSON(w, http.StatusOK, map[string]any{"auth_mode": "oidc", "issuer_url": s.uiOIDC.IssuerURL, "client_id": clientID})
 }
 
 func (s *Server) allow(client string) bool {
@@ -415,7 +466,22 @@ func (s *Server) valuation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, http.StatusOK, map[string]any{"report": makeDCFReport(req, result, ""), "result": result})
+}
+
+func makeDCFReport(req valuationRequest, result valuation.DCFResult, runID string) *report.Report {
+	encoded, _ := json.Marshal(struct {
+		Ticker string              `json:"ticker"`
+		Inputs valuation.DCFInputs `json:"inputs"`
+	}{req.Ticker, req.Inputs})
+	hash := sha256.Sum256(encoded)
+	meta := report.Metadata{Title: "DCF Valuation — " + req.Ticker, RunID: runID, Ticker: req.Ticker, GeneratedAt: time.Now().UTC(), SoftwareVersion: "dev", ConfigHash: hex.EncodeToString(hash[:]), Workers: runtime.GOMAXPROCS(0), BaseCurrency: result.Valuation.Currency}
+	r := report.NewReport(meta)
+	r.Trace = append([]fin.TraceStep(nil), result.Valuation.Trace...)
+	r.Warnings = append(r.Warnings, result.Valuation.Warnings...)
+	r.ExecutiveSummary = report.Section{ID: "executive_summary", Title: "Executive Summary", Available: true, Metrics: []report.MetricRow{{Label: "Per-share value", Value: fmt.Sprintf("%.6g", result.Valuation.PerShare), Currency: string(result.Valuation.Currency)}, {Label: "Equity value", Value: fmt.Sprintf("%.6g", result.Valuation.EquityValue), Currency: string(result.Valuation.Currency)}}}
+	r.DCFBreakdown = report.Section{ID: "dcf_breakdown", Title: "DCF Breakdown", Available: true, Note: "Detailed forecast is included in result.", Metrics: []report.MetricRow{{Label: "Enterprise value", Value: fmt.Sprintf("%.6g", result.Valuation.EnterpriseValue), Currency: string(result.Valuation.Currency)}, {Label: "Present value of terminal value", Value: fmt.Sprintf("%.6g", result.PresentValueOfTerminal), Currency: string(result.Valuation.Currency)}}}
+	return r
 }
 
 type varRequest struct {
@@ -650,6 +716,7 @@ func (s *Server) enqueue(parent context.Context, req valuationRequest) (*runReco
 		} else {
 			rec.Status = "succeeded"
 			rec.Result = &result
+			rec.Report = makeDCFReport(req, result, rec.ID)
 		}
 	}()
 	return rec, true

@@ -5,10 +5,12 @@ server:
   addr: ":8080"
   serve_ui: true
   auth:
-    mode: "oidc"               # none | oidc
+    mode: "oidc"               # none | api_key | oidc
     oidc:
+      # JWT signature verification currently accepts RS256 only.
       issuer_url: "https://idp.example.invalid/tenant/v2.0"
       audience: "api://equilens"
+      client_id: "equilens-web-public-client"
       role_claim: "roles"
     api_keys:
       - name: "excel-addin-example"

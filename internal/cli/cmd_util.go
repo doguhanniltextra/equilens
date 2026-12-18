@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -243,7 +244,7 @@ func runUI(args []string, streams IO) int {
 	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
 	fs.SetOutput(streams.Stderr)
 	addr := fs.String("addr", "127.0.0.1:8080", "Loopback bind address for local Web UI")
-	_ = fs.Bool("no-open", false, "Do not automatically open the browser")
+	noOpen := fs.Bool("no-open", false, "Do not automatically open the browser")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsageError
 	}
@@ -259,8 +260,27 @@ func runUI(args []string, streams IO) int {
 		fmt.Fprintf(streams.Stderr, "equilens ui: %v\n", err)
 		return ExitRuntimeError
 	}
-	fmt.Fprintf(streams.Stderr, "equilens ui: serving local API at http://%s (Web UI assets are not bundled)\n", *addr)
+	url := "http://" + *addr
+	fmt.Fprintf(streams.Stderr, "equilens ui: serving at %s\n", url)
+	if !*noOpen {
+		go openBrowser(url, streams)
+	}
 	return serveHTTP(srv, 30*time.Second, streams)
+}
+
+func openBrowser(url string, streams IO) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(streams.Stderr, "equilens ui: could not open browser: %v\nOpen %s manually.\n", err, url)
+	}
 }
 
 func runServe(args []string, streams IO) int {

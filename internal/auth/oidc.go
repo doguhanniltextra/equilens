@@ -113,7 +113,9 @@ func (a *oidcAuth) Authenticate(r *http.Request) (Principal, error) {
 		role = config.Role(roleText)
 	} else if roles, ok := c[claim].([]any); ok {
 		for _, v := range roles {
-			if text, ok := v.(string); ok && config.Role(text).Validate() == nil {
+			if text, ok := v.(string); !ok || config.Role(text).Validate() != nil {
+				return Principal{}, ErrUnauthenticated
+			} else {
 				if role != "" {
 					return Principal{}, ErrUnauthenticated
 				}
@@ -124,7 +126,25 @@ func (a *oidcAuth) Authenticate(r *http.Request) (Principal, error) {
 	if sub == "" || org == "" || role.Validate() != nil {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{Subject: sub, OrgID: org, Role: role, AuthMethod: "oidc"}, nil
+	return Principal{Subject: sub, OrgID: org, Role: role, AuthMethod: "oidc", Scopes: stringList(c["scope"]), Portfolios: stringList(c["portfolio_ids"])}, nil
+}
+func stringList(v any) []string {
+	switch x := v.(type) {
+	case string:
+		return strings.Fields(x)
+	case []any:
+		out := make([]string, 0, len(x))
+		for _, item := range x {
+			value, ok := item.(string)
+			if !ok {
+				return nil
+			}
+			out = append(out, value)
+		}
+		return out
+	default:
+		return nil
+	}
 }
 func (a *oidcAuth) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 	a.mu.Lock()

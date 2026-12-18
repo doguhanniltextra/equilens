@@ -93,7 +93,7 @@ func (a *authenticator) Authenticate(r *http.Request) (Principal, error) {
 	if found == nil {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{Subject: found.Name, OrgID: found.OrgID, Role: found.Role, AuthMethod: "api_key"}, nil
+	return Principal{Subject: found.Name, OrgID: found.OrgID, Role: found.Role, AuthMethod: "api_key", Scopes: found.Scopes, Portfolios: found.Portfolios}, nil
 }
 func fmtHex(b []byte) string {
 	const h = "0123456789abcdef"

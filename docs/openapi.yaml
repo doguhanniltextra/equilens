@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Equilens API
   version: 1.0.0
-  description: Versioned HTTP API for deterministic valuation and portfolio risk calculations.
+  description: Versioned HTTP API for deterministic valuation and portfolio risk calculations. OIDC tokens currently support RS256; API keys use configured SHA-256 hashes.
 servers:
   - url: http://127.0.0.1:8080
 paths:
@@ -30,7 +30,7 @@ paths:
   /v1/valuations:
     post:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
-      summary: Calculate DCF valuation
+      summary: Calculate DCF valuation and return canonical report plus detailed result
       requestBody:
         required: true
         content:
@@ -43,7 +43,7 @@ paths:
                 async: { type: boolean, default: false }
                 inputs: { type: object, description: valuation.DCFInputs JSON representation }
       responses:
-        '200': { description: Completed DCF result }
+        '200': { description: Completed DCF result and canonical report, content: { application/json: { schema: { $ref: '#/components/schemas/ValuationResponse' } } } }
         '202': { description: Async DCF accepted; Location points to run resource }
         '400': { description: Invalid JSON or request }
         '401': { description: Authentication required }
@@ -138,7 +138,7 @@ paths:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
       summary: Get async run status and DCF result, scoped to tenant
       responses:
-        '200': { description: Run state }
+        '200': { description: Run state, canonical report and detailed result }
         '401': { description: Authentication required }
         '404': { description: Run missing or belongs to another tenant }
     delete:
@@ -164,3 +164,13 @@ components:
             message: { type: string }
             request_id: { type: string }
             retryable: { type: boolean }
+    ValuationResponse:
+      type: object
+      required: [report, result]
+      properties:
+        report:
+          type: object
+          description: Canonical report.Report document with provenance metadata and trace.
+        result:
+          type: object
+          description: Detailed valuation.DCFResult including forecasts and terminal diagnostics.
