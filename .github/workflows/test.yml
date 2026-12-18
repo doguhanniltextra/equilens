@@ -1,0 +1,7 @@
+name: Runner test
+on: workflow_dispatch
+jobs:
+  hello:
+    runs-on: [self-hosted, Linux, X64]
+    steps:
+      - run: echo "runner works - test."
