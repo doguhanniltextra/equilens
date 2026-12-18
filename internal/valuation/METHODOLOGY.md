@@ -1,5 +1,7 @@
 # Cost of capital conventions
 
+The shared methodology index, numeric conventions and roadmap boundary are documented in [`docs/methodology.md`](../../docs/methodology.md); validation evidence is summarized in [`docs/validation.md`](../../docs/validation.md).
+
 `CalculateCostOfCapital` accepts annual rates as decimal fractions: `0.10` is
 10% per year. Currency conversion and annualization are outside this function.
 Risk-free rates may be negative; premiums, beta, peer debt/equity, debt cost,

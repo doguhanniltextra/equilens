@@ -12,6 +12,18 @@ import (
 	"github.com/equilens/equilens/internal/config"
 )
 
+func FuzzLoadYAMLConfig(f *testing.F) {
+	f.Add([]byte("server:\n  addr: 127.0.0.1:8080\n  auth:\n    mode: none\n"))
+	f.Add([]byte("server: ["))
+	f.Add([]byte("server:\n  addr: :8080\n  auth:\n    mode: none\n"))
+	f.Fuzz(func(t *testing.T, input []byte) {
+		if len(input) > config.MaxConfigBytes {
+			t.Skip()
+		}
+		_, _ = config.ParseServer("fuzz.yaml", input)
+	})
+}
+
 func TestLoadExampleConfigsAndRoundTrip(t *testing.T) {
 	t.Parallel()
 

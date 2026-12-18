@@ -1,0 +1,43 @@
+=== ACME <script>alert(1)</script> Report (schema 1.0.0) ===
+Ticker: ACME
+Currency: USD
+
+[Executive Summary]
+  Fair Value  123.45  per_share
+
+[Football Field Valuation]
+
+[DCF Breakdown]
+  unavailable: data not provided for this run
+
+[Sensitivity & Scenario Analysis]
+  unavailable: data not provided for this run
+
+[Monte Carlo Distribution]
+  unavailable: data not provided for this run
+
+[Risk Dashboard (VaR / ES / Drawdown / Attribution)]
+  unavailable: data not provided for this run
+
+[VaR Backtest]
+  unavailable: data not provided for this run
+
+[Assumptions]
+  Name  Value  Unit   Source
+  WACC  0.095  ratio  CAPM
+
+[Warnings]
+  [warn] SQRT_TIME_SCALING_CAVEAT: assumes i.i.d. returns
+
+[Limitations]
+  - VaR is not worst-case loss.
+
+[Calculation Trace]
+  #  Name            Value  Unit   Formula
+  1  cost_of_equity  0.11   ratio  rf + beta*erp
+  2  wacc            0.095  ratio  wE*kE + wD*kD*(1-t)
+
+[Reproducibility]
+  version=0.1.0-test generated_at=2026-12-15T01:00:00Z seed=42 workers=4 config_hash=cfg_abc123
+  data_hash[fundamentals]=sha_f1
+  data_hash[prices]=sha_p1

@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0.0",
+  "metadata": {
+    "title": "ACME \u003cscript\u003ealert(1)\u003c/script\u003e Report",
+    "ticker": "ACME",
+    "generated_at": "2026-12-15T01:00:00Z",
+    "software_version": "0.1.0-test",
+    "config_hash": "cfg_abc123",
+    "data_hashes": {
+      "fundamentals": "sha_f1",
+      "prices": "sha_p1"
+    },
+    "seed": 42,
+    "workers": 4,
+    "base_currency": "USD"
+  },
+  "executive_summary": {
+    "id": "executive_summary",
+    "title": "Executive Summary",
+    "available": true,
+    "metrics": [
+      {
+        "label": "Fair Value",
+        "value": "123.45",
+        "unit": "per_share",
+        "currency": "USD",
+        "date": "2026-12-15"
+      }
+    ]
+  },
+  "assumptions": [
+    {
+      "name": "WACC",
+      "value": "0.095",
+      "unit": "ratio",
+      "source": "CAPM"
+    }
+  ],
+  "football_field": {
+    "id": "football_field",
+    "title": "Football Field Valuation",
+    "available": true,
+    "bars": [
+      {
+        "label": "DCF",
+        "low": 100,
+        "mid": 120,
+        "high": 140,
+        "unit": "USD"
+      },
+      {
+        "label": "DDM",
+        "low": 95,
+        "mid": 110,
+        "high": 125,
+        "unit": "USD"
+      }
+    ]
+  },
+  "dcf_breakdown": {
+    "id": "dcf_breakdown",
+    "title": "DCF Breakdown",
+    "available": false,
+    "unavailable_reason": "data not provided for this run"
+  },
+  "sensitivity": {
+    "id": "sensitivity",
+    "title": "Sensitivity \u0026 Scenario Analysis",
+    "available": false,
+    "unavailable_reason": "data not provided for this run"
+  },
+  "monte_carlo": {
+    "id": "monte_carlo",
+    "title": "Monte Carlo Distribution",
+    "available": false,
+    "unavailable_reason": "data not provided for this run"
+  },
+  "risk_dashboard": {
+    "id": "risk_dashboard",
+    "title": "Risk Dashboard (VaR / ES / Drawdown / Attribution)",
+    "available": false,
+    "unavailable_reason": "data not provided for this run"
+  },
+  "backtest": {
+    "id": "backtest",
+    "title": "VaR Backtest",
+    "available": false,
+    "unavailable_reason": "data not provided for this run"
+  },
+  "trace": [
+    {
+      "name": "cost_of_equity",
+      "description": "",
+      "formula": "rf + beta*erp",
+      "value": 0.11,
+      "unit": "ratio"
+    },
+    {
+      "name": "wacc",
+      "description": "",
+      "formula": "wE*kE + wD*kD*(1-t)",
+      "value": 0.095,
+      "unit": "ratio"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "SQRT_TIME_SCALING_CAVEAT",
+      "message": "assumes i.i.d. returns",
+      "severity": "warn"
+    }
+  ],
+  "limitations": [
+    "VaR is not worst-case loss."
+  ]
+}

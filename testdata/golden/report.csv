@@ -1,0 +1,17 @@
+section,status,ticker,date,label,value,unit,currency,detail
+executive_summary,ok,ACME,2026-12-15,Fair Value,123.45,per_share,USD,
+dcf_breakdown,unavailable,ACME,,DCF Breakdown,,,USD,data not provided for this run
+sensitivity,unavailable,ACME,,Sensitivity & Scenario Analysis,,,USD,data not provided for this run
+monte_carlo,unavailable,ACME,,Monte Carlo Distribution,,,USD,data not provided for this run
+risk_dashboard,unavailable,ACME,,Risk Dashboard (VaR / ES / Drawdown / Attribution),,,USD,data not provided for this run
+backtest,unavailable,ACME,,VaR Backtest,,,USD,data not provided for this run
+assumptions,ok,ACME,,WACC,0.095,ratio,USD,CAPM
+warnings,warn,ACME,,SQRT_TIME_SCALING_CAVEAT,,,,assumes i.i.d. returns
+trace,ok,ACME,,1:cost_of_equity,0.11,ratio,USD,rf + beta*erp
+trace,ok,ACME,,2:wacc,0.095,ratio,USD,wE*kE + wD*kD*(1-t)
+reproducibility,ok,ACME,2026-12-15T01:00:00Z,software_version,0.1.0-test,,,
+reproducibility,ok,ACME,,config_hash,cfg_abc123,,,
+reproducibility,ok,ACME,,seed,42,,,
+reproducibility,ok,ACME,,workers,4,,,
+reproducibility,ok,ACME,,data_hash:fundamentals,sha_f1,,,
+reproducibility,ok,ACME,,data_hash:prices,sha_p1,,,

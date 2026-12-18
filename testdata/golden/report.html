@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACME &lt;script&gt;alert(1)&lt;/script&gt; Report</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }
+  body { max-width: 1080px; margin: 0 auto; padding: 24px; background: #f8fafc; color: #0f172a; }
+  h1 { margin: 0 0 4px 0; font-size: 1.8rem; }
+  h2 { margin: 28px 0 10px 0; padding-bottom: 6px; border-bottom: 1px solid #cbd5e1; font-size: 1.2rem; }
+  .meta { color: #475569; font-size: 0.9rem; margin-bottom: 20px; }
+  .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  .unavail { color: #64748b; font-style: italic; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin-top: 8px; }
+  th, td { border: 1px solid #e2e8f0; padding: 6px 10px; text-align: left; }
+  th { background: #f1f5f9; font-weight: 600; }
+  .warn { border-left: 4px solid #f59e0b; padding: 6px 10px; margin: 6px 0; background: #fffbeb; }
+  .warn.error { border-color: #ef4444; background: #fef2f2; }
+  .note { margin-top: 8px; font-size: 0.85rem; color: #475569; }
+  footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid #cbd5e1; font-size: 0.82rem; color: #475569; }
+  code { background: #e2e8f0; padding: 1px 4px; border-radius: 4px; font-size: 0.85em; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>ACME &lt;script&gt;alert(1)&lt;/script&gt; Report</h1>
+    <div class="meta">Schema <code>1.0.0</code> · Ticker <strong>ACME</strong> · Currency <strong>USD</strong> · Generated 2026-12-15T01:00:00Z</div>
+  </header>
+
+  
+  <section class="card" id="executive_summary">
+    <h2>Executive Summary</h2>
+    
+      
+      <table>
+        <thead><tr><th>Metric</th><th>Value</th><th>Unit</th></tr></thead>
+        <tbody>
+        <tr><td>Fair Value</td><td>123.45</td><td>per_share</td></tr>
+        </tbody>
+      </table>
+      
+      
+      
+      
+    
+  </section>
+  
+  <section class="card" id="football_field">
+    <h2>Football Field Valuation</h2>
+    
+      
+      <div style="margin-top:12px;"><svg viewBox="0 0 680 76" width="100%" style="max-width:680px;" xmlns="http://www.w3.org/2000/svg"><text x="0" y="23" font-size="12" fill="#334155">DCF</text><rect x="231.1" y="12" width="408.9" height="14" rx="3" fill="#3b82f6" opacity="0.75"/><line x1="435.6" y1="11" x2="435.6" y2="27" stroke="#0f172a" stroke-width="2"/><text x="0" y="51" font-size="12" fill="#334155">DDM</text><rect x="180.0" y="40" width="306.7" height="14" rx="3" fill="#3b82f6" opacity="0.75"/><line x1="333.3" y1="39" x2="333.3" y2="55" stroke="#0f172a" stroke-width="2"/></svg></div>
+      
+      
+    
+  </section>
+  
+  <section class="card" id="dcf_breakdown">
+    <h2>DCF Breakdown</h2>
+    
+      <p class="unavail">Unavailable: data not provided for this run</p>
+    
+  </section>
+  
+  <section class="card" id="sensitivity">
+    <h2>Sensitivity &amp; Scenario Analysis</h2>
+    
+      <p class="unavail">Unavailable: data not provided for this run</p>
+    
+  </section>
+  
+  <section class="card" id="monte_carlo">
+    <h2>Monte Carlo Distribution</h2>
+    
+      <p class="unavail">Unavailable: data not provided for this run</p>
+    
+  </section>
+  
+  <section class="card" id="risk_dashboard">
+    <h2>Risk Dashboard (VaR / ES / Drawdown / Attribution)</h2>
+    
+      <p class="unavail">Unavailable: data not provided for this run</p>
+    
+  </section>
+  
+  <section class="card" id="backtest">
+    <h2>VaR Backtest</h2>
+    
+      <p class="unavail">Unavailable: data not provided for this run</p>
+    
+  </section>
+  
+
+  <section class="card" id="assumptions">
+    <h2>Assumptions</h2>
+    
+    <table>
+      <thead><tr><th>Name</th><th>Value</th><th>Unit</th><th>Source</th></tr></thead>
+      <tbody>
+      <tr><td>WACC</td><td>0.095</td><td>ratio</td><td>CAPM</td></tr>
+      </tbody>
+    </table>
+    
+  </section>
+
+  <section class="card" id="warnings">
+    <h2>Data Quality Warnings &amp; Model Limitations</h2>
+    
+      <div class="warn warn"><strong>[warn] <code>SQRT_TIME_SCALING_CAVEAT</code></strong>: assumes i.i.d. returns</div>
+    
+    
+      <ul><li>VaR is not worst-case loss.</li></ul>
+    
+  </section>
+
+  
+  <section class="card" id="trace">
+    <h2>Calculation Trace</h2>
+    <table>
+      <thead><tr><th>#</th><th>Name</th><th>Value</th><th>Unit</th><th>Formula</th></tr></thead>
+      <tbody>
+      <tr><td>0</td><td>cost_of_equity</td><td>0.11</td><td>ratio</td><td><code>rf &#43; beta*erp</code></td></tr><tr><td>1</td><td>wacc</td><td>0.095</td><td>ratio</td><td><code>wE*kE &#43; wD*kD*(1-t)</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+  
+
+  <footer>
+    <strong>Reproducibility Footer</strong> —
+    Version: <code>0.1.0-test</code> ·
+    Seed: <code>42</code> ·
+    Workers: <code>4</code> ·
+    Config Hash: <code>cfg_abc123</code> ·
+    Timestamp: <code>2026-12-15T01:00:00Z</code>
+    <div>Data Hash (<code>fundamentals</code>): <code>sha_f1</code></div><div>Data Hash (<code>prices</code>): <code>sha_p1</code></div>
+  </footer>
+</body>
+</html>

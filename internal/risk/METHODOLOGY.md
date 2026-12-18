@@ -1,5 +1,7 @@
 # Risk Engine Methodology — Returns, Volatility, Beta & Covariance
 
+The shared methodology index, numeric conventions and roadmap boundary are documented in [`docs/methodology.md`](../../docs/methodology.md); validation evidence is summarized in [`docs/validation.md`](../../docs/validation.md).
+
 Bu belge `internal/risk` paketindeki istatistiksel tanımları, varsayımları ve sınır durum davranışlarını açıklar (`MAIN.md` §9.1–§9.3).
 
 ## 1. Getiriler ve Tarih Hizalama (`returns.go`)

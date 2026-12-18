@@ -1,5 +1,7 @@
 # Portfolio Module Methodology
 
+The shared methodology index, numeric conventions and roadmap boundary are documented in [`docs/methodology.md`](../../docs/methodology.md); validation evidence is summarized in [`docs/validation.md`](../../docs/validation.md).
+
 Bu belge `internal/portfolio` paketindeki değerleme, ağırlık kontrolü, birleştirme ve yeniden dengeleme (rebalancing) kurallarını tanımlar (`MAIN.md` §10).
 
 ## 1. Ağırlık ve Pay Gösterimleri (`portfolio.go`)

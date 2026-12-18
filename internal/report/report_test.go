@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,34 @@ import (
 	"github.com/equilens/equilens/internal/fin"
 	"github.com/equilens/equilens/internal/report"
 )
+
+func TestReportGoldenFormats(t *testing.T) {
+	for _, format := range []report.Format{report.FormatJSON, report.FormatCSV, report.FormatMD, report.FormatHTML, report.FormatTable} {
+		t.Run(string(format), func(t *testing.T) {
+			got, err := report.Render(sampleReport(), format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join("..", "..", "testdata", "golden", "report."+string(format))
+			if os.Getenv("UPDATE_GOLDEN") == "1" {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, got, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read golden %s (set UPDATE_GOLDEN=1 only for intentional changes): %v", path, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%s output differs from golden %s", format, path)
+			}
+		})
+	}
+}
 
 func sampleReport() *report.Report {
 	r := report.NewReport(report.Metadata{
