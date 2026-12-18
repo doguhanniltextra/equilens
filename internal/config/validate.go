@@ -506,8 +506,8 @@ func validateServerWithLocs(file string, cfg ServerFileConfig, locs map[string]y
 			v.add("server.auth.oidc", "oidc configuration is required when auth.mode is oidc", "configure issuer_url and audience")
 		} else {
 			u, err := url.ParseRequestURI(strings.TrimSpace(srv.Auth.OIDC.IssuerURL))
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				v.add("server.auth.oidc.issuer_url", "valid http/https issuer_url is required", "provide the OIDC provider issuer URL")
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+				v.add("server.auth.oidc.issuer_url", "valid https issuer_url is required", "provide the HTTPS OIDC provider issuer URL")
 			}
 			if strings.TrimSpace(srv.Auth.OIDC.Audience) == "" {
 				v.add("server.auth.oidc.audience", "audience is required", "provide the expected JWT audience")

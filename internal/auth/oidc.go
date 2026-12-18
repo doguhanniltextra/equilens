@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +22,9 @@ import (
 
 // NewOIDCAuthenticator creates an RS256 verifier with bounded JWKS fetches and cache lifetime.
 func NewOIDCAuthenticator(cfg config.OIDCConfig, keys []config.APIKeyConfig) (Authenticator, error) {
-	if strings.TrimSpace(cfg.IssuerURL) == "" || strings.TrimSpace(cfg.Audience) == "" {
-		return nil, errors.New("auth: OIDC issuer and audience are required")
+	issuer, err := url.ParseRequestURI(strings.TrimSpace(cfg.IssuerURL))
+	if err != nil || issuer.Scheme != "https" || issuer.Host == "" || issuer.User != nil || strings.TrimSpace(cfg.Audience) == "" {
+		return nil, errors.New("auth: HTTPS OIDC issuer and audience are required")
 	}
 	return &oidcAuth{cfg: cfg, keys: append([]config.APIKeyConfig(nil), keys...), client: &http.Client{Timeout: 5 * time.Second}, ttl: time.Hour, cooldown: 30 * time.Second, now: time.Now}, nil
 }
@@ -186,7 +188,8 @@ func (a *oidcAuth) key(ctx context.Context, kid string) (*rsa.PublicKey, error) 
 		if err := get(strings.TrimRight(a.cfg.IssuerURL, "/")+"/.well-known/openid-configuration", &d); err != nil {
 			return nil, err
 		}
-		if d.Issuer != a.cfg.IssuerURL || !strings.HasPrefix(d.JWKSURI, "https://") && !strings.HasPrefix(d.JWKSURI, "http://") {
+		jwks, err := url.ParseRequestURI(d.JWKSURI)
+		if d.Issuer != a.cfg.IssuerURL || err != nil || jwks.Scheme != "https" || jwks.Host == "" || jwks.User != nil {
 			return nil, errors.New("auth: invalid discovery")
 		}
 		a.jwksURL = d.JWKSURI

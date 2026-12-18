@@ -1,4 +1,7 @@
 .agents/
+.env
+.env.*
+!.env.example
 .cline*/
 .vscode/
 .gemini/
@@ -7,5 +10,6 @@ actions-runner/
 *:Zone.Identifier
 bin/
 out/
+externals/
 web/node_modules/
 web/tsconfig.tsbuildinfo

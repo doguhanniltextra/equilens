@@ -1,18 +1,20 @@
 # Equilens
 
-Equilens is an open-source Go project for company valuation and portfolio risk analysis. It includes calculation packages, a command-line interface, report generation, and an HTTP API that is still being developed.
+Equilens is an open-source Go project for company valuation and portfolio risk analysis. It includes calculation packages, a command-line interface, report generation, an HTTP API, and an embedded web interface.
 
-> **Development status:** Equilens is under active development. Features and interfaces may change, and the project is not yet a complete application. A local-first Web UI is bundled in the Go binary; it currently supports DCF valuation and direct historical VaR requests. Portfolio file ingestion, risk reports, and browser OIDC login are not yet implemented. The HTTP API supports loopback local auth, RS256 OIDC bearer tokens, hashed API keys, and JSONL request audit events.
+> **Development status:** Equilens is an MVP under active development; features and interfaces may change. The bundled Web UI supports DCF valuation, price and fundamentals file import, portfolio risk calculations, and browser OIDC/API-key login when configured. The API supports RS256 OIDC bearer tokens, hashed API keys, role-based access, and optional JSONL audit events. Runs and imported datasets are held in process memory and are lost on restart; multi-instance deployments do not share state. Use a single instance for controlled pilots unless your deployment supplies an appropriate state strategy.
 
 Equilens is an analytical tool, not investment advice. Results depend on the data and assumptions provided and should be reviewed accordingly.
 
 ## What is included
 
 - Valuation methods including DCF, DDM, residual income, and comparable multiples
-- Risk and portfolio calculations, including returns, volatility, VaR, expected shortfall, drawdown, and backtesting
-- CSV and JSON data input, with provider interfaces for other sources
-- CLI workflows and report output
-- A partially implemented HTTP API, including valuation and risk endpoints
+- Risk and portfolio calculations including returns, volatility, VaR/expected shortfall, drawdown, stress analysis, and backtesting
+- CSV and JSON price/fundamentals input, validation, and provider interfaces
+- CLI workflows and table, JSON, CSV, Markdown, and HTML report output
+- HTTP endpoints for DCF valuation runs, imported datasets, risk dashboard/VaR, stress analysis, and backtesting
+- Embedded web interface for DCF valuation, data import, portfolio risk workflows, and configured OIDC/API-key sign-in
+- Optional role-based API access, health/readiness probes, metrics, and JSONL audit events
 
 The calculation libraries are usable independently of the CLI and API. The exact available commands and options may change while development continues.
 
@@ -30,9 +32,7 @@ For enterprise server configuration, container hardening, health probes, and dat
 
 ## Project status
 
-The valuation, risk, portfolio, data, and reporting code is substantially present. Work remains on completing the API and its security features, expanding the Web UI, improving observability and quality checks, and preparing release and deployment workflows.
-
-See [`.agents/tasks`](.agents/tasks) for development notes and planned work. Those notes may lag behind the current code.
+The valuation, risk, portfolio, data, reporting, API authentication, and core Web UI flows are implemented. Work remains on durable shared storage, broader production validation, observability, and continued quality improvements. OIDC issuer and signing-key discovery URLs must use HTTPS.
 
 ## Architecture
 
