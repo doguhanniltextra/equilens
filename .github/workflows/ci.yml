@@ -90,3 +90,126 @@ jobs:
             exit 0
           }
           go test -race ./...
+
+  hosted-quality:
+    name: Hosted quality and embedded UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build embedded UI
+        run: npm ci --prefix web --ignore-scripts && npm --prefix web run build
+      - name: Format, vet and build static binary
+        run: |
+          test -z "$(gofmt -l $(git ls-files '*.go'))"
+          go vet ./...
+          CGO_ENABLED=0 go build -trimpath ./...
+      - name: Test and race
+        run: go test ./... && go test -race ./...
+      - name: Parser fuzz smoke suite
+        run: make fuzz
+      - name: Publish coverage report
+        run: go test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-coverage
+          path: coverage.out
+          if-no-files-found: error
+      - name: Lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v2.1.2
+          args: --timeout=5m ./...
+      - name: Install and run gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.22.2
+          "$(go env GOPATH)/bin/gosec" ./...
+      - name: Install and run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: Verify static binary and SPA metadata
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags="-X main.version=ci -X main.commit=${GITHUB_SHA} -X main.buildDate=${SOURCE_DATE_EPOCH:-0}" -o /tmp/equilens ./cmd/equilens
+          /tmp/equilens version
+          grep -q 'Equilens' internal/ui/dist/index.html
+          find internal/ui/dist/assets -type f | grep -Eq '\.(js|css)$'
+
+  release-binaries:
+    name: Release cross-platform binaries
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [quality, hosted-quality, container]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build UI
+        run: npm ci --prefix web --ignore-scripts && npm --prefix web run build
+      - name: Package supported platforms
+        env:
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          BUILD_DATE: ${{ github.event.head_commit.timestamp }}
+        run: ./scripts/release-local.sh
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/release/*
+
+  container:
+    name: Container build and scan
+    needs: [quality, hosted-quality]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: equilens:ci
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
+      - name: Verify runtime identity and build metadata
+        run: |
+          test "$(docker image inspect equilens:ci --format '{{.Config.User}}')" = '65532:65532'
+          docker run --rm equilens:ci version
+      - name: Scan image
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: equilens:ci
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+      - name: Publish tagged image after scan
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          docker tag equilens:ci "$image"
+          docker push "$image"
