@@ -18,15 +18,85 @@ paths:
         '200': { description: Process is alive }
   /readyz:
     get:
-      summary: Readiness probe
+      summary: Readiness probe (includes storage backend health check)
       responses:
         '200': { description: Ready }
-        '503': { description: Draining, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '503': { description: Draining or storage unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /ui-config:
+    get:
+      summary: Public authentication mode metadata for the embedded Web UI
+      responses:
+        '200': { description: UI auth configuration }
   /metrics:
     get:
-      summary: Prometheus metrics
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Prometheus metrics (auditor or admin role)
       responses:
         '200': { description: Prometheus text exposition }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+  /v1/me:
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Return authenticated principal identity, tenant, role, and auth method
+      responses:
+        '200': { description: Current principal details }
+        '401': { description: Authentication required }
+  /v1/imports:
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: List uploaded dataset metadata owned by the caller
+      responses:
+        '200': { description: Dataset metadata catalog }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '503': { description: Storage unavailable }
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Upload and validate a CSV, JSON, or XLSX prices/fundamentals dataset
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [kind, file]
+              properties:
+                kind: { type: string, enum: [prices, fundamentals] }
+                ticker: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Dataset validated and stored }
+        '400': { description: Invalid upload request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '413': { description: File exceeds 20 MB limit }
+        '422': { description: Invalid dataset or XLSX workbook }
+        '503': { description: Catalog full or storage unavailable }
+  /v1/imports/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Delete an imported dataset (owner or org admin)
+      responses:
+        '200': { description: Dataset deleted }
+        '401': { description: Authentication required }
+        '403': { description: Not owner/admin or insufficient scope }
+        '404': { description: Dataset missing or belongs to another tenant }
+        '503': { description: Storage unavailable }
+  /v1/risk/dashboard:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Compute VaR, drawdown, performance ratios, and optional rolling backtest
+      responses:
+        '200': { description: Risk dashboard metrics }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '404': { description: Referenced dataset not found for caller }
+        '422': { description: Risk domain rule failed }
+        '503': { description: Storage unavailable or overloaded }
   /v1/valuations:
     post:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
@@ -51,6 +121,16 @@ paths:
         '415': { description: application/json required }
         '422': { description: DCF domain rule failed }
         '429': { description: Rate limit exceeded }
+  /v1/valuations/sensitivity:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Compute a two-way DCF sensitivity grid (e.g. discount rate vs. terminal growth)
+      responses:
+        '200': { description: Sensitivity grid result }
+        '400': { description: Invalid request or steps > 25 }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
   /v1/risk/var:
     post:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
@@ -131,6 +211,29 @@ paths:
         '200': { description: Stress result }
         '400': { description: Invalid request }
         '422': { description: Stress calculation failed }
+  /v1/runs:
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: List persisted valuation run summaries scoped to caller tenant and role/owner
+      responses:
+        '200': { description: Run summary list }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '503': { description: Storage unavailable }
+  /v1/runs/{id}/report:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: format, in: query, schema: { type: string, enum: [json, table, csv, md, html], default: json } }
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Export a completed run report as JSON, table, CSV, Markdown, or HTML attachment
+      responses:
+        '200': { description: Formatted report attachment }
+        '400': { description: Unsupported format }
+        '401': { description: Authentication required }
+        '403': { description: Run outside caller scope }
+        '404': { description: Run missing or belongs to another tenant }
+        '409': { description: Run does not have a completed report }
   /v1/runs/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }

@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+server.yaml
+GEMINI.md
 .cline*/
 .vscode/
 .gemini/

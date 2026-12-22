@@ -536,6 +536,24 @@ func validateServerWithLocs(file string, cfg ServerFileConfig, locs map[string]y
 		v.add("server.audit.sink", "audit sink is required when audit is enabled", "provide a path or sink target such as ./out/audit.jsonl")
 	}
 
+	if srv.Storage.Mode != "" {
+		if err := srv.Storage.Mode.Validate(); err != nil {
+			v.add("server.storage.mode", err.Error(), "use memory or file")
+		}
+		if srv.Storage.Mode == StorageModeFile && strings.TrimSpace(srv.Storage.Path) == "" {
+			v.add("server.storage.path", "storage path is required when storage.mode is file", "provide a writable directory path such as ./out/store")
+		}
+	}
+	if srv.Storage.MaxRuns < 0 {
+		v.add("server.storage.max_runs", "max_runs must be >= 0", "use 0 for default or a positive limit")
+	}
+	if srv.Storage.MaxDatasets < 0 {
+		v.add("server.storage.max_datasets", "max_datasets must be >= 0", "use 0 for default or a positive limit")
+	}
+	if srv.Storage.RetentionHours < 0 {
+		v.add("server.storage.retention_hours", "retention_hours must be >= 0", "use 0 for default or a positive number of hours")
+	}
+
 	return v.result()
 }
 

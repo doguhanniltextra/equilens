@@ -28,6 +28,7 @@ import (
 	"github.com/equilens/equilens/internal/mathx/linalg"
 	"github.com/equilens/equilens/internal/report"
 	"github.com/equilens/equilens/internal/risk"
+	"github.com/equilens/equilens/internal/store"
 	webui "github.com/equilens/equilens/internal/ui"
 	"github.com/equilens/equilens/internal/valuation"
 )
@@ -45,19 +46,22 @@ type Options struct {
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
 	MaxStoredRuns     int
+	MaxStoredDatasets int
 	RunRetention      time.Duration
+	Store             store.Store
+	SkipRecovery      bool
 	EnableUI          bool
 	RateLimit         int
 }
 
-// Server owns the HTTP server and its bounded in-memory async run store.
+// Server owns the HTTP server and its configured run/dataset store.
 type Server struct {
 	http          *http.Server
 	mu            sync.RWMutex
 	jobs          sync.WaitGroup
-	runs          map[string]*runRecord
-	maxRuns       int
-	retention     time.Duration
+	store         store.Store
+	ownsStore     bool
+	cancels       map[string]context.CancelFunc
 	keys          map[string]config.APIKeyConfig
 	authenticator auth.Authenticator
 	auditSink     audit.Sink
@@ -69,21 +73,7 @@ type Server struct {
 	enableUI      bool
 	uiOIDC        *config.OIDCConfig
 	uiAuthMode    config.AuthMode
-	datasets      map[string]importedDataset
 	draining      atomic.Bool
-}
-
-type runRecord struct {
-	ID        string               `json:"run_id"`
-	Status    string               `json:"status"`
-	CreatedAt time.Time            `json:"created_at"`
-	UpdatedAt time.Time            `json:"updated_at"`
-	Result    *valuation.DCFResult `json:"result,omitempty"`
-	Report    *report.Report       `json:"report,omitempty"`
-	Error     string               `json:"error,omitempty"`
-	cancel    context.CancelFunc
-	OrgID     string `json:"-"`
-	OwnerID   string `json:"-"`
 }
 
 type bucket struct {
@@ -123,7 +113,19 @@ func New(opts Options) (*Server, error) {
 		return nil, err
 	}
 	if opts.MaxStoredRuns <= 0 {
+		opts.MaxStoredRuns = opts.Config.Storage.MaxRuns
+	}
+	if opts.MaxStoredRuns <= 0 {
 		opts.MaxStoredRuns = 1000
+	}
+	if opts.MaxStoredDatasets <= 0 {
+		opts.MaxStoredDatasets = opts.Config.Storage.MaxDatasets
+	}
+	if opts.MaxStoredDatasets <= 0 {
+		opts.MaxStoredDatasets = 1000
+	}
+	if opts.RunRetention <= 0 && opts.Config.Storage.RetentionHours > 0 {
+		opts.RunRetention = time.Duration(opts.Config.Storage.RetentionHours) * time.Hour
 	}
 	if opts.RunRetention <= 0 {
 		opts.RunRetention = 24 * time.Hour
@@ -131,11 +133,46 @@ func New(opts Options) (*Server, error) {
 	if opts.RateLimit <= 0 {
 		opts.RateLimit = 60
 	}
+	st := opts.Store
+	ownsStore := false
+	if st == nil {
+		storeOpts := store.Options{
+			MaxRuns:     opts.MaxStoredRuns,
+			MaxDatasets: opts.MaxStoredDatasets,
+			Retention:   opts.RunRetention,
+		}
+		mode := opts.Config.Storage.Mode
+		if mode == "" {
+			mode = config.StorageModeMemory
+		}
+		switch mode {
+		case config.StorageModeMemory:
+			st = store.NewMemoryStore(storeOpts)
+		case config.StorageModeFile:
+			st, err = store.NewFileStore(opts.Config.Storage.Path, storeOpts)
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("api: unknown storage mode %q", mode)
+		}
+		ownsStore = true
+	}
+	if !opts.SkipRecovery {
+		if recovered, recErr := st.RecoverInFlight(context.Background(), time.Now().UTC()); recErr != nil {
+			if ownsStore {
+				_ = st.Close()
+			}
+			return nil, recErr
+		} else if recovered > 0 {
+			slog.Info("recovered interrupted in-flight runs on startup", "count", recovered)
+		}
+	}
 	workers := runtime.GOMAXPROCS(0)
 	if workers < 4 {
 		workers = 4
 	}
-	s := &Server{runs: make(map[string]*runRecord), datasets: make(map[string]importedDataset), maxRuns: opts.MaxStoredRuns, retention: opts.RunRetention, limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
+	s := &Server{store: st, ownsStore: ownsStore, cancels: make(map[string]context.CancelFunc), limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
 	if opts.Config.Auth.Mode == config.AuthModeOIDC {
 		s.uiOIDC = opts.Config.Auth.OIDC
 	}
@@ -151,14 +188,18 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("POST /v1/valuations", s.valuation)
+	mux.HandleFunc("POST /v1/valuations/sensitivity", s.valuationSensitivity)
 	mux.HandleFunc("POST /v1/imports", s.importData)
 	mux.HandleFunc("GET /v1/imports", s.listImports)
+	mux.HandleFunc("DELETE /v1/imports/{id}", s.deleteImport)
 	mux.HandleFunc("GET /v1/me", s.me)
 	mux.HandleFunc("POST /v1/risk/var", s.varRisk)
 	mux.HandleFunc("POST /v1/risk/dashboard", s.riskDashboard)
 	mux.HandleFunc("POST /v1/risk/backtest", s.backtest)
 	mux.HandleFunc("POST /v1/risk/stress", s.stress)
+	mux.HandleFunc("GET /v1/runs", s.listRuns)
 	mux.HandleFunc("GET /v1/runs/{id}", s.getRun)
+	mux.HandleFunc("GET /v1/runs/{id}/report", s.getRunReport)
 	mux.HandleFunc("DELETE /v1/runs/{id}", s.deleteRun)
 	mux.HandleFunc("GET /metrics", s.metricsHandler)
 	if s.enableUI {
@@ -175,13 +216,13 @@ func (s *Server) Handler() http.Handler { return s.http.Handler }
 // ListenAndServe starts the HTTP listener.
 func (s *Server) ListenAndServe() error { return s.http.ListenAndServe() }
 
-// Shutdown marks the service unready and drains active HTTP requests.
+// Shutdown marks the service unready, cancels active local jobs, and drains HTTP requests.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.draining.Store(true)
 	s.mu.Lock()
-	for _, run := range s.runs {
-		if run.cancel != nil && (run.Status == "pending" || run.Status == "running") {
-			run.cancel()
+	for _, cancel := range s.cancels {
+		if cancel != nil {
+			cancel()
 		}
 	}
 	s.mu.Unlock()
@@ -192,6 +233,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	go func() { s.jobs.Wait(); close(done) }()
 	select {
 	case <-done:
+		if s.ownsStore {
+			return s.store.Close()
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -249,7 +293,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				return
 			}
 			ident := identity{org: principal.OrgID, owner: principal.Subject, role: string(principal.Role)}
-			if !authorized(ident.role, r.Method, r.URL.Path) {
+			if !authorized(ident.role, principal.Scopes, r.Method, r.URL.Path) {
 				if !s.auditDenied(r, id, http.StatusForbidden) && s.strictAudit {
 					writeError(w, r, 500, "ERR_INTERNAL", "audit write failed", false)
 					return
@@ -349,17 +393,33 @@ func errorCapture(r *http.Request, id string) *responseCapture {
 }
 func routeTemplate(r *http.Request) string {
 	if strings.HasPrefix(r.URL.Path, "/v1/runs/") {
+		if strings.HasSuffix(r.URL.Path, "/report") {
+			return r.Method + " /v1/runs/{id}/report"
+		}
 		return r.Method + " /v1/runs/{id}"
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/imports/") {
+		return r.Method + " /v1/imports/{id}"
 	}
 	return r.Method + " " + r.URL.Path
 }
 
-func authorized(role, method, path string) bool {
+func authorized(role string, scopes []string, method, path string) bool {
+	if !roleAuthorized(role, method, path) {
+		return false
+	}
+	return scopeAuthorized(scopes, method, path)
+}
+
+func roleAuthorized(role, method, path string) bool {
 	if path == "/v1/me" {
 		return method == http.MethodGet && (role == "analyst" || role == "pm" || role == "auditor" || role == "admin")
 	}
 	if path == "/metrics" {
 		return method == http.MethodGet && (role == "auditor" || role == "admin")
+	}
+	if path == "/v1/runs" {
+		return method == http.MethodGet && (role == "analyst" || role == "pm" || role == "auditor" || role == "admin")
 	}
 	if strings.HasPrefix(path, "/v1/runs/") {
 		if method == http.MethodGet {
@@ -367,11 +427,34 @@ func authorized(role, method, path string) bool {
 		}
 		return method == http.MethodDelete && (role == "analyst" || role == "pm" || role == "admin")
 	}
+	if strings.HasPrefix(path, "/v1/imports/") {
+		return method == http.MethodDelete && (role == "analyst" || role == "pm" || role == "admin")
+	}
 	if path == "/v1/imports" {
 		return (method == http.MethodGet || method == http.MethodPost) && (role == "analyst" || role == "pm" || role == "admin")
 	}
-	if path == "/v1/valuations" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
+	if path == "/v1/valuations" || path == "/v1/valuations/sensitivity" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
 		return method == http.MethodPost && (role == "analyst" || role == "pm" || role == "admin")
+	}
+	return false
+}
+
+// scopeAuthorized enforces coarse scopes ("read", "write", "admin", "*") when
+// a principal carries explicit scope claims. Principals without scopes rely on
+// RBAC role authorization alone for backwards compatibility.
+func scopeAuthorized(scopes []string, method, path string) bool {
+	if len(scopes) == 0 || path == "/v1/me" {
+		return true
+	}
+	need := "write"
+	if method == http.MethodGet {
+		need = "read"
+	}
+	for _, s := range scopes {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "*", "admin", need:
+			return true
+		}
 	}
 	return false
 }
@@ -441,6 +524,11 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "ERR_NOT_READY", "server is draining", true)
 		return
 	}
+	if err := s.store.Health(r.Context()); err != nil {
+		slog.Error("storage health check failed", "error", err)
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "storage backend is unavailable", true)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 }
 
@@ -471,17 +559,18 @@ func (s *Server) valuation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Async {
-		run, ok := s.enqueue(r.Context(), req)
-		if !ok {
+		run, err := s.enqueue(r.Context(), req)
+		if err != nil {
 			w.Header().Set("Retry-After", "1")
-			writeError(w, r, http.StatusServiceUnavailable, "ERR_OVERLOADED", "run store is full", true)
+			if errors.Is(err, store.ErrFull) {
+				writeError(w, r, http.StatusServiceUnavailable, "ERR_OVERLOADED", "run store is full", true)
+			} else {
+				writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+			}
 			return
 		}
-		s.mu.RLock()
-		createdAt := s.runs[run.ID].CreatedAt
-		s.mu.RUnlock()
 		w.Header().Set("Location", "/v1/runs/"+run.ID)
-		writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": "pending", "poll_url": "/v1/runs/" + run.ID, "created_at": createdAt})
+		writeJSON(w, http.StatusAccepted, map[string]any{"run_id": run.ID, "status": store.StatusPending, "poll_url": "/v1/runs/" + run.ID, "created_at": run.CreatedAt})
 		return
 	}
 	if !s.acquire(w, r) {
@@ -606,10 +695,16 @@ func (s *Server) riskDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DatasetID != "" {
 		ident, _ := r.Context().Value(identityKey{}).(identity)
-		s.mu.RLock()
-		ds, ok := s.datasets[req.DatasetID]
-		s.mu.RUnlock()
-		if !ok || ds.Owner != ident.org+":"+ident.owner || ds.Kind != "prices" {
+		ds, err := s.store.GetDataset(r.Context(), req.DatasetID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
+				return
+			}
+			writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
+			return
+		}
+		if ds.OrgID != ident.org || ds.OwnerID != ident.owner || ds.Kind != "prices" {
 			writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
 			return
 		}
@@ -807,10 +902,16 @@ func (s *Server) varRisk(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DatasetID != "" {
 		ident, _ := r.Context().Value(identityKey{}).(identity)
-		s.mu.RLock()
-		ds, ok := s.datasets[req.DatasetID]
-		s.mu.RUnlock()
-		if !ok || ds.Owner != ident.org+":"+ident.owner || len(ds.Prices) < 2 {
+		ds, err := s.store.GetDataset(r.Context(), req.DatasetID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
+				return
+			}
+			writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
+			return
+		}
+		if ds.OrgID != ident.org || ds.OwnerID != ident.owner || len(ds.Prices) < 2 {
 			writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
 			return
 		}
@@ -873,55 +974,62 @@ func (s *Server) varRisk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (s *Server) enqueue(parent context.Context, req valuationRequest) (*runRecord, bool) {
+func (s *Server) enqueue(parent context.Context, req valuationRequest) (store.RunRecord, error) {
 	now := time.Now().UTC()
 	id := randomID("run_")
 	ctx, cancel := context.WithCancel(context.Background())
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	select {
 	case s.semaphore <- struct{}{}:
 	default:
 		cancel()
-		return nil, false
-	}
-	s.pruneLocked(now)
-	if len(s.runs) >= s.maxRuns {
-		cancel()
-		return nil, false
+		return store.RunRecord{}, store.ErrFull
 	}
 	ident, _ := parent.Value(identityKey{}).(identity)
-	rec := &runRecord{ID: id, Status: "pending", CreatedAt: now, UpdatedAt: now, cancel: cancel, OrgID: ident.org, OwnerID: ident.owner}
-	s.runs[id] = rec
+	rec := store.RunRecord{ID: id, Status: store.StatusPending, CreatedAt: now, UpdatedAt: now, OrgID: ident.org, OwnerID: ident.owner}
+	if err := s.store.PutRun(parent, rec); err != nil {
+		cancel()
+		<-s.semaphore
+		return store.RunRecord{}, err
+	}
+	s.mu.Lock()
+	s.cancels[id] = cancel
+	s.mu.Unlock()
 	s.jobs.Add(1)
 	go func() {
 		defer s.jobs.Done()
 		defer func() { <-s.semaphore }()
-		s.mu.Lock()
-		if rec.Status != "pending" {
+		defer func() {
+			s.mu.Lock()
+			delete(s.cancels, id)
 			s.mu.Unlock()
+		}()
+		cur, err := s.store.GetRun(context.Background(), id)
+		if err != nil || cur.Status != store.StatusPending {
 			return
 		}
-		rec.Status = "running"
-		rec.UpdatedAt = time.Now().UTC()
-		s.mu.Unlock()
-		result, err := valuation.CalculateDCF(req.Inputs)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		rec.UpdatedAt = time.Now().UTC()
-		rec.cancel = nil
+		cur.Status = store.StatusRunning
+		cur.UpdatedAt = time.Now().UTC()
+		if err := s.store.UpdateRun(context.Background(), cur); err != nil {
+			slog.Error("failed to mark run running", "run_id", id, "error", err)
+			return
+		}
+		result, calcErr := valuation.CalculateDCF(req.Inputs)
+		cur.UpdatedAt = time.Now().UTC()
 		if ctx.Err() != nil {
-			rec.Status = "cancelled"
-		} else if err != nil {
-			rec.Status = "failed"
-			rec.Error = "valuation failed"
+			cur.Status = store.StatusCancelled
+		} else if calcErr != nil {
+			cur.Status = store.StatusFailed
+			cur.Error = "valuation failed"
 		} else {
-			rec.Status = "succeeded"
-			rec.Result = &result
-			rec.Report = makeDCFReport(req, result, rec.ID)
+			cur.Status = store.StatusSucceeded
+			cur.Result = &result
+			cur.Report = makeDCFReport(req, result, cur.ID)
+		}
+		if err := s.store.UpdateRun(context.Background(), cur); err != nil {
+			slog.Error("failed to persist completed run", "run_id", id, "error", err)
 		}
 	}()
-	return rec, true
+	return rec, nil
 }
 
 func (s *Server) acquire(w http.ResponseWriter, r *http.Request) bool {
@@ -935,12 +1043,79 @@ func (s *Server) acquire(w http.ResponseWriter, r *http.Request) bool {
 	}
 }
 
-func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	s.pruneLocked(time.Now().UTC())
-	rec := s.runs[r.PathValue("id")]
-	s.mu.Unlock()
-	if rec == nil || !sameTenant(r, rec) {
+type sensitivityRequest struct {
+	Inputs valuation.DCFInputs    `json:"inputs"`
+	Grid   config.SensitivityGrid `json:"grid"`
+}
+
+func (s *Server) valuationSensitivity(w http.ResponseWriter, r *http.Request) {
+	var req sensitivityRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if req.Grid.Steps > 25 {
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "sensitivity steps must be <= 25 for API requests", false)
+		return
+	}
+	if !s.acquire(w, r) {
+		return
+	}
+	defer func() { <-s.semaphore }()
+	res, err := valuation.CalculateSensitivityGrid(r.Context(), req.Inputs, req.Grid, cap(s.semaphore))
+	if err != nil {
+		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
+	ident, _ := r.Context().Value(identityKey{}).(identity)
+	ownerFilter := ident.owner
+	if ident.role == "auditor" || ident.role == "admin" {
+		ownerFilter = ""
+	}
+	records, err := s.store.ListRuns(r.Context(), ident.org, ownerFilter)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+		return
+	}
+	items := make([]map[string]any, 0, len(records))
+	for _, rec := range records {
+		item := map[string]any{
+			"run_id":     rec.ID,
+			"status":     rec.Status,
+			"created_at": rec.CreatedAt,
+			"updated_at": rec.UpdatedAt,
+			"owner_id":   rec.OwnerID,
+		}
+		if rec.Report != nil {
+			item["ticker"] = rec.Report.Metadata.Ticker
+			item["title"] = rec.Report.Metadata.Title
+		}
+		if rec.Result != nil {
+			item["per_share"] = rec.Result.Valuation.PerShare
+			item["currency"] = rec.Result.Valuation.Currency
+		}
+		if rec.Error != "" {
+			item["error"] = rec.Error
+		}
+		items = append(items, item)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": items})
+}
+
+func (s *Server) getRunReport(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.store.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+		return
+	}
+	if !sameTenant(r, rec) {
 		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
 		return
 	}
@@ -949,17 +1124,80 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "run is outside the caller scope", false)
 		return
 	}
-	s.mu.RLock()
-	copy := *rec
-	s.mu.RUnlock()
-	copy.cancel = nil
-	writeJSON(w, http.StatusOK, copy)
+	if rec.Report == nil {
+		writeError(w, r, http.StatusConflict, "ERR_REPORT_UNAVAILABLE", "run does not have a completed report", false)
+		return
+	}
+	rawFmt := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if rawFmt == "" {
+		rawFmt = "json"
+	}
+	format := report.Format(rawFmt)
+	if err := format.Validate(); err != nil {
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "format must be json, table, csv, md, or html", false)
+		return
+	}
+	out, err := report.Render(rec.Report, format)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "ERR_INTERNAL", "failed to render report", false)
+		return
+	}
+	ct := "application/json"
+	ext := "json"
+	switch format {
+	case report.FormatHTML:
+		ct = "text/html; charset=utf-8"
+		ext = "html"
+	case report.FormatMD:
+		ct = "text/markdown; charset=utf-8"
+		ext = "md"
+	case report.FormatCSV:
+		ct = "text/csv; charset=utf-8"
+		ext = "csv"
+	case report.FormatTable:
+		ct = "text/plain; charset=utf-8"
+		ext = "txt"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", rec.ID+"."+ext))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(out)
 }
+
+func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.store.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+		return
+	}
+	if !sameTenant(r, rec) {
+		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+		return
+	}
+	ident, _ := r.Context().Value(identityKey{}).(identity)
+	if (ident.role == "analyst" || ident.role == "pm") && rec.OwnerID != ident.owner {
+		writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "run is outside the caller scope", false)
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
 func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec := s.runs[r.PathValue("id")]
-	if rec == nil || !sameTenant(r, rec) {
+	id := r.PathValue("id")
+	rec, err := s.store.GetRun(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+		return
+	}
+	if !sameTenant(r, rec) {
 		writeError(w, r, http.StatusNotFound, "ERR_NOT_FOUND", "run not found", false)
 		return
 	}
@@ -968,23 +1206,32 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "only the run owner may delete it", false)
 		return
 	}
-	if rec.cancel != nil {
-		rec.cancel()
-		rec.Status = "cancelled"
+	s.mu.Lock()
+	cancel := s.cancels[id]
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if rec.Status == store.StatusPending || rec.Status == store.StatusRunning {
+		rec.Status = store.StatusCancelled
 		rec.UpdatedAt = time.Now().UTC()
+		if err := s.store.UpdateRun(r.Context(), rec); err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"run_id": rec.ID, "status": rec.Status})
+		return
+	}
+	if err := s.store.DeleteRun(r.Context(), id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "run store is unavailable", true)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"run_id": rec.ID, "status": rec.Status})
 }
-func sameTenant(r *http.Request, rec *runRecord) bool {
+
+func sameTenant(r *http.Request, rec store.RunRecord) bool {
 	ident, _ := r.Context().Value(identityKey{}).(identity)
 	return rec.OrgID == ident.org
-}
-func (s *Server) pruneLocked(now time.Time) {
-	for id, r := range s.runs {
-		if now.Sub(r.UpdatedAt) > s.retention && r.Status != "pending" && r.Status != "running" {
-			delete(s.runs, id)
-		}
-	}
 }
 
 func decodeStrict(r io.Reader, v any) error {

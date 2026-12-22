@@ -50,12 +50,40 @@ type ServerFileConfig struct {
 	Server ServerConfig `json:"server" yaml:"server"`
 }
 
-// ServerConfig configures the HTTP API server, embedded Web UI, auth, and audit.
+// StorageMode identifies the run and dataset persistence backend.
+type StorageMode string
+
+const (
+	StorageModeMemory StorageMode = "memory"
+	StorageModeFile   StorageMode = "file"
+)
+
+// Validate checks whether m is a supported storage backend mode.
+func (m StorageMode) Validate() error {
+	switch m {
+	case StorageModeMemory, StorageModeFile:
+		return nil
+	default:
+		return fmt.Errorf("%w: unknown storage mode %q", ErrInvalidConfig, m)
+	}
+}
+
+// StorageConfig configures persistence for runs and imported datasets.
+type StorageConfig struct {
+	Mode           StorageMode `json:"mode" yaml:"mode"`
+	Path           string      `json:"path,omitempty" yaml:"path,omitempty"`
+	MaxRuns        int         `json:"max_runs,omitempty" yaml:"max_runs,omitempty"`
+	MaxDatasets    int         `json:"max_datasets,omitempty" yaml:"max_datasets,omitempty"`
+	RetentionHours int         `json:"retention_hours,omitempty" yaml:"retention_hours,omitempty"`
+}
+
+// ServerConfig configures the HTTP API server, embedded Web UI, auth, audit, and storage.
 type ServerConfig struct {
-	Addr    string      `json:"addr" yaml:"addr"`
-	ServeUI bool        `json:"serve_ui" yaml:"serve_ui"`
-	Auth    AuthConfig  `json:"auth" yaml:"auth"`
-	Audit   AuditConfig `json:"audit" yaml:"audit"`
+	Addr    string        `json:"addr" yaml:"addr"`
+	ServeUI bool          `json:"serve_ui" yaml:"serve_ui"`
+	Auth    AuthConfig    `json:"auth" yaml:"auth"`
+	Audit   AuditConfig   `json:"audit" yaml:"audit"`
+	Storage StorageConfig `json:"storage,omitempty" yaml:"storage,omitempty"`
 }
 
 // AuthConfig configures authentication mode, OIDC, and hashed API keys.

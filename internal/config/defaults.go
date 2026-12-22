@@ -91,6 +91,9 @@ func DefaultServerConfig() ServerFileConfig {
 				Enabled: true,
 				Sink:    "./out/audit.jsonl",
 			},
+			Storage: StorageConfig{
+				Mode: StorageModeMemory,
+			},
 		},
 	}
 }

@@ -11,40 +11,56 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/equilens/equilens/internal/data/csvprovider"
-	"github.com/equilens/equilens/internal/fin"
+	"github.com/equilens/equilens/internal/store"
 )
 
 const maxImportBytes = 20 << 20
 const maxXLSXEntryBytes = 16 << 20
 
-type importedDataset struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Kind         string            `json:"kind"`
-	Ticker       string            `json:"ticker,omitempty"`
-	Rows         int               `json:"rows"`
-	Owner        string            `json:"-"`
-	Prices       fin.PriceSeries   `json:"-"`
-	Fundamentals *fin.Fundamentals `json:"-"`
-}
-
 // listImports returns the current principal's dataset catalog without exposing
 // the parsed financial records themselves.
 func (s *Server) listImports(w http.ResponseWriter, r *http.Request) {
 	ident, _ := r.Context().Value(identityKey{}).(identity)
-	owner := ident.org + ":" + ident.owner
-	s.mu.RLock()
-	items := make([]map[string]any, 0)
-	for _, ds := range s.datasets {
-		if ds.Owner != owner {
-			continue
-		}
+	records, err := s.store.ListDatasets(r.Context(), ident.org, ident.owner)
+	if err != nil {
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
+		return
+	}
+	items := make([]map[string]any, 0, len(records))
+	for _, ds := range records {
 		items = append(items, datasetInfo(ds))
 	}
-	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, map[string]any{"datasets": items})
+}
+
+func (s *Server) deleteImport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	ds, err := s.store.GetDataset(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "dataset not found", false)
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
+		return
+	}
+	ident, _ := r.Context().Value(identityKey{}).(identity)
+	if ds.OrgID != ident.org {
+		writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "dataset not found", false)
+		return
+	}
+	if ident.role != "admin" && ds.OwnerID != ident.owner {
+		writeError(w, r, http.StatusForbidden, "ERR_FORBIDDEN", "only the dataset owner or an org admin may delete it", false)
+		return
+	}
+	if err := s.store.DeleteDataset(r.Context(), id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "status": "deleted"})
 }
 
 func (s *Server) importData(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +106,7 @@ func (s *Server) importData(w http.ResponseWriter, r *http.Request) {
 		ext = ".csv"
 	}
 
-	ds := importedDataset{ID: randomID("data_"), Name: filename, Kind: kind}
+	ds := store.DatasetRecord{ID: randomID("data_"), Name: filename, Kind: kind, CreatedAt: time.Now().UTC()}
 	switch {
 	case kind == "prices" && ext == ".csv":
 		ds.Prices, err = csvprovider.ParsePricesCSV(r.Context(), bytes.NewReader(content))
@@ -119,21 +135,22 @@ func (s *Server) importData(w http.ResponseWriter, r *http.Request) {
 		ds.Ticker = ds.Fundamentals.Ticker
 	}
 	ident, _ := r.Context().Value(identityKey{}).(identity)
-	ds.Owner = ident.org + ":" + ident.owner
+	ds.OrgID = ident.org
+	ds.OwnerID = ident.owner
 
-	s.mu.Lock()
-	if len(s.datasets) >= 1000 {
-		s.mu.Unlock()
-		writeError(w, r, http.StatusServiceUnavailable, "ERR_DATA_CATALOG_FULL", "data catalog is full", true)
+	if err := s.store.PutDataset(r.Context(), ds); err != nil {
+		if errors.Is(err, store.ErrFull) {
+			writeError(w, r, http.StatusServiceUnavailable, "ERR_DATA_CATALOG_FULL", "data catalog is full", true)
+			return
+		}
+		writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
 		return
 	}
-	s.datasets[ds.ID] = ds
-	s.mu.Unlock()
 
 	writeJSON(w, http.StatusCreated, map[string]any{"dataset": datasetInfo(ds), "message": "File validated and added to your data catalog."})
 }
 
-func datasetInfo(ds importedDataset) map[string]any {
+func datasetInfo(ds store.DatasetRecord) map[string]any {
 	info := map[string]any{"id": ds.ID, "name": ds.Name, "kind": ds.Kind, "ticker": ds.Ticker, "rows": ds.Rows}
 	if ds.Fundamentals != nil {
 		f := ds.Fundamentals

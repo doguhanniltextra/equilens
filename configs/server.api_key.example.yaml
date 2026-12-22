@@ -1,0 +1,31 @@
+# Quick-start self-hosted server configuration using API-key authentication.
+# Replace the placeholder key_hash with the SHA-256 digest of your own secret key:
+#
+#   Linux:
+#     printf '%s' 'YOUR-SECRET-KEY' | sha256sum
+#
+#   Windows (PowerShell):
+#     $b = [Text.Encoding]::UTF8.GetBytes("YOUR-SECRET-KEY")
+#     "sha256:" + (([Security.Cryptography.SHA256]::HashData($b) | % { $_.ToString("x2") }) -join "")
+#
+# Never commit or share your real secret key.
+server:
+  addr: ":8080"                # use "127.0.0.1:8080" to restrict to this machine
+  serve_ui: true               # serves the embedded Web UI at http://<host>:8080
+  auth:
+    mode: "api_key"            # none (loopback only) | api_key | oidc
+    api_keys:
+      - name: "owner"
+        key_hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        org_id: "my-org"
+        role: "admin"          # analyst | pm | auditor | admin
+        # scopes: ["read", "write"]   # optional; omit for full role permissions
+  audit:
+    enabled: true
+    sink: "./out/audit.jsonl"
+  storage:
+    mode: "file"               # memory (ephemeral) | file (persists across restarts)
+    path: "./out/store"
+    max_runs: 1000
+    max_datasets: 1000
+    retention_hours: 24

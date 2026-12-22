@@ -2,7 +2,7 @@
 
 Equilens is an open-source Go project for company valuation and portfolio risk analysis. It includes calculation packages, a command-line interface, report generation, an HTTP API, and an embedded web interface.
 
-> **Development status:** Equilens is an MVP under active development; features and interfaces may change. The bundled Web UI supports DCF valuation, price and fundamentals file import, portfolio risk calculations, and browser OIDC/API-key login when configured. The API supports RS256 OIDC bearer tokens, hashed API keys, role-based access, and optional JSONL audit events. Runs and imported datasets are held in process memory and are lost on restart; multi-instance deployments do not share state. Use a single instance for controlled pilots unless your deployment supplies an appropriate state strategy.
+> **Development status:** Equilens is an MVP under active development; features and interfaces may change. The bundled Web UI supports DCF valuation, price and fundamentals file import, portfolio risk calculations, and browser OIDC/API-key login when configured. The API supports RS256 OIDC bearer tokens, hashed API keys, role-based access, optional JSONL audit events, and pluggable run/dataset persistence (`storage.mode: memory` or durable `storage.mode: file`). For high-throughput multi-node deployments, replace the file-backed adapter with a database/object-storage implementation of `internal/store.Store`.
 
 Equilens is an analytical tool, not investment advice. Results depend on the data and assumptions provided and should be reviewed accordingly.
 
@@ -32,7 +32,7 @@ For enterprise server configuration, container hardening, health probes, and dat
 
 ## Project status
 
-The valuation, risk, portfolio, data, reporting, API authentication, and core Web UI flows are implemented. Work remains on durable shared storage, broader production validation, observability, and continued quality improvements. OIDC issuer and signing-key discovery URLs must use HTTPS.
+The valuation, risk, portfolio, data, reporting, API authentication, core Web UI flows, and a pluggable `memory`/`file` persistence layer are implemented. Work remains on a managed DB/object-storage adapter for large multi-node deployments, broader production validation, observability, and continued quality improvements. OIDC issuer and signing-key discovery URLs must use HTTPS.
 
 ## Architecture
 
@@ -194,4 +194,4 @@ For formula assumptions and validation evidence, see [Methodology](docs/methodol
 
 ## License
 
-Equilens is licensed under the MIT License. See [LICENSE](LICENSE).
+Equilens is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

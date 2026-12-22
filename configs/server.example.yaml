@@ -21,3 +21,9 @@ server:
   audit:
     enabled: true
     sink: "./out/audit.jsonl"
+  storage:
+    mode: "file"               # memory | file
+    path: "./out/store"
+    max_runs: 1000
+    max_datasets: 1000
+    retention_hours: 24

@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
 FROM scratch
 COPY --from=go-build /out/equilens /equilens
 COPY --from=go-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY LICENSE /LICENSE
+COPY LICENSE NOTICE /
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/equilens"]
