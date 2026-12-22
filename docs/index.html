@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Equilens — Valuation &amp; Portfolio Risk Engine</title>
+  <meta name="description" content="Open-source single-binary Go tool for deterministic company valuation and portfolio risk analysis. Run locally or self-host for your team.">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-mark">E</span>
+        <span>Equilens</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a class="active" href="index.html">Home</a>
+        <a href="#download">Download</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/doguhanniltextra/Equilens">GitHub</a>
+        <button id="theme-toggle" class="theme-toggle" type="button">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="eyebrow">Apache 2.0 · Go · Single Binary</div>
+      <h1>Company valuation and portfolio risk you can inspect.</h1>
+      <p class="lead">
+        Equilens is an open-source analytical engine for DCF, DDM, residual income, multiples,
+        VaR, expected shortfall, stress testing, and backtesting. Download one binary and run it
+        locally on your machine or self-host it for your team.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href="#download">Download</a>
+        <a class="btn" href="docs.html">Read the docs</a>
+      </div>
+    </section>
+
+    <section class="section" id="why">
+      <h2>Why Equilens exists</h2>
+      <p class="section-intro">
+        Financial analysis tools usually split into fragile spreadsheets or closed cloud platforms.
+        Equilens is built for analysts, students, and small teams who want clear formulas,
+        repeatable results, and full control over their own data.
+      </p>
+      <div class="grid-3">
+        <div class="pillar">
+          <h3>No hidden assumptions</h3>
+          <p>
+            Every model documents its exact period convention, sign rule, tail policy, and
+            warnings. Invalid inputs return explicit errors instead of silent fallbacks.
+          </p>
+        </div>
+        <div class="pillar">
+          <h3>Reproducible by default</h3>
+          <p>
+            Reports carry configuration hashes, timestamps, software version, and Monte Carlo
+            seeds. Running the same inputs twice produces the same numbers.
+          </p>
+        </div>
+        <div class="pillar">
+          <h3>Your machine, your data</h3>
+          <p>
+            Zero database setup required. Use it offline on loopback in local mode, or point a
+            team at a self-hosted server with API keys, OIDC, RBAC, and audit logs.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <h2>Download</h2>
+      <p class="section-intro">
+        Grab a static executable with the embedded Web UI included. No runtime, database, or
+        Node.js installation is required to run Equilens.
+      </p>
+      <div class="grid-2">
+        <div class="card">
+          <span class="card-meta">Linux · x86_64</span>
+          <h3>Equilens for Linux</h3>
+          <p>
+            Static binary packaged as <code>.tar.gz</code> with <code>LICENSE</code>,
+            <code>NOTICE</code>, <code>README.md</code>, and starter server configuration files.
+            Also available for <code>arm64</code>.
+          </p>
+          <a class="btn btn-primary" href="https://github.com/doguhanniltextra/Equilens/releases/latest">Download for Linux</a>
+        </div>
+        <div class="card">
+          <span class="card-meta">Windows · x86_64</span>
+          <h3>Equilens for Windows</h3>
+          <p>
+            Standalone <code>equilens.exe</code> packaged as <code>.zip</code> with
+            <code>LICENSE</code>, <code>NOTICE</code>, <code>README.md</code>, and starter server
+            configuration files.
+          </p>
+          <a class="btn btn-primary" href="https://github.com/doguhanniltextra/Equilens/releases/latest">Download for Windows</a>
+        </div>
+      </div>
+      <div class="note">
+        Verify downloads against <code>SHA256SUMS</code> attached to each release. Because open-source
+        Windows builds are not commercially code-signed yet, SmartScreen may display an
+        "Unknown publisher" prompt — verify the SHA-256 hash before clicking
+        <strong>More info → Run anyway</strong>.
+      </div>
+      <pre><code># Build directly from source (requires Go 1.23+)
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/equilens ./cmd/equilens
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/equilens.exe ./cmd/equilens
+
+# Start local mode (loopback only, no auth needed)
+./bin/equilens ui</code></pre>
+    </section>
+
+    <section class="section" id="docs" style="border-bottom: none;">
+      <h2>Documentation</h2>
+      <p class="section-intro">
+        Complete reference covering what Equilens does, why it is designed the way it is, and how
+        to run it locally, self-host it for a team, or use the HTTP API and CLI.
+      </p>
+      <div class="grid-3">
+        <a class="card" href="docs.html#what" style="text-decoration: none;">
+          <span class="card-meta">01 · Overview</span>
+          <h3>What it is</h3>
+          <p>Capabilities across valuation, risk analytics, data import, reporting, CLI, and Web UI.</p>
+        </a>
+        <a class="card" href="docs.html#why" style="text-decoration: none;">
+          <span class="card-meta">02 · Design</span>
+          <h3>Why it works this way</h3>
+          <p>Determinism, IEEE-754 float64 policy, separation of data and math, and self-hosted scope.</p>
+        </a>
+        <a class="card" href="docs.html#server-mode" style="text-decoration: none;">
+          <span class="card-meta">03 · Operations</span>
+          <h3>How to run it</h3>
+          <p>Local mode, multi-user API key &amp; OIDC server setup, persistence, API reference, and CLI.</p>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>Equilens · Apache License 2.0 · Analytical tool, not investment advice.</span>
+    <div class="footer-links">
+      <a href="docs.html">Docs</a>
+      <a href="https://github.com/doguhanniltextra/Equilens">GitHub</a>
+      <a href="https://github.com/doguhanniltextra/Equilens/blob/master/LICENSE">License</a>
+    </div>
+  </footer>
+</body>
+</html>
