@@ -54,4 +54,24 @@
       if (el) io.observe(el);
     });
   });
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var linuxBtn = document.getElementById("dl-linux");
+    var winBtn = document.getElementById("dl-windows");
+    if (!linuxBtn && !winBtn) return;
+    fetch("https://api.github.com/repos/doguhanniltextra/Equilens/releases/latest")
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (rel) {
+        if (!rel || !Array.isArray(rel.assets)) return;
+        rel.assets.forEach(function (asset) {
+          if (linuxBtn && /linux_amd64\.tar\.gz$/i.test(asset.name)) {
+            linuxBtn.href = asset.browser_download_url;
+          }
+          if (winBtn && /windows_amd64\.zip$/i.test(asset.name)) {
+            winBtn.href = asset.browser_download_url;
+          }
+        });
+      })
+      .catch(function () {});
+  });
 })();
