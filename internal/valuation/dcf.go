@@ -42,6 +42,7 @@ type DCFInputs struct {
 	PreferredEquity            float64            `json:"preferred_equity,omitempty"`
 	NonOperatingAssets         float64            `json:"non_operating_assets,omitempty"`
 	DilutedShares              float64            `json:"diluted_shares"`
+	CurrentPrice               *float64           `json:"current_price,omitempty"`
 	Interest                   []float64          `json:"interest,omitempty"`
 	NetBorrowing               []float64          `json:"net_borrowing,omitempty"`
 	LongRunGDPGrowth           *float64           `json:"long_run_gdp_growth,omitempty"`
@@ -83,6 +84,72 @@ type DCFAlternative struct {
 	Result                 ValuationResult `json:"result"`
 }
 
+// MarginOfSafetyStatus labels a valuation relative to the current market price.
+type MarginOfSafetyStatus string
+
+const (
+	MarginOfSafetyUndervalued MarginOfSafetyStatus = "undervalued"
+	MarginOfSafetyFair        MarginOfSafetyStatus = "fair"
+	MarginOfSafetyOvervalued  MarginOfSafetyStatus = "overvalued"
+)
+
+const fairValueTolerance = 0.02
+
+// MarginOfSafety compares a DCF per-share value to a caller-supplied current
+// market price in the same currency. Rates are decimal fractions (0.20 = 20%).
+// MarginOfSafetyPct is nil when PerShareValue <= 0 because dividing by zero or
+// a negative fair value would produce an undefined or inverted percentage.
+type MarginOfSafety struct {
+	CurrentPrice      float64              `json:"current_price"`
+	PerShareValue     float64              `json:"per_share_value"`
+	Currency          fin.Currency         `json:"currency"`
+	UpsidePct         float64              `json:"upside_pct"`
+	MarginOfSafetyPct *float64             `json:"margin_of_safety_pct,omitempty"`
+	Status            MarginOfSafetyStatus `json:"status"`
+}
+
+// CalculateMarginOfSafety compares perShare against currentPrice in the same
+// currency and returns upside, margin of safety, and a valuation label.
+func CalculateMarginOfSafety(perShare, currentPrice float64, currency fin.Currency) (MarginOfSafety, error) {
+	if err := currency.Validate(); err != nil {
+		return MarginOfSafety{}, err
+	}
+	if !finite(perShare) {
+		return MarginOfSafety{}, invalidDCF("per-share value must be finite")
+	}
+	if !finite(currentPrice) || currentPrice <= 0 {
+		return MarginOfSafety{}, invalidDCF("current price must be finite and > 0")
+	}
+	upside := (perShare - currentPrice) / currentPrice
+	if !finite(upside) {
+		return MarginOfSafety{}, invalidDCF("upside percentage is not finite")
+	}
+	mos := MarginOfSafety{
+		CurrentPrice:  currentPrice,
+		PerShareValue: perShare,
+		Currency:      currency,
+		UpsidePct:     upside,
+	}
+	if perShare > 0 {
+		pct := (perShare - currentPrice) / perShare
+		if !finite(pct) {
+			return MarginOfSafety{}, invalidDCF("margin of safety percentage is not finite")
+		}
+		mos.MarginOfSafetyPct = &pct
+	}
+	switch {
+	case perShare <= 0:
+		mos.Status = MarginOfSafetyOvervalued
+	case math.Abs(upside) <= fairValueTolerance:
+		mos.Status = MarginOfSafetyFair
+	case upside > fairValueTolerance:
+		mos.Status = MarginOfSafetyUndervalued
+	default:
+		mos.Status = MarginOfSafetyOvervalued
+	}
+	return mos, nil
+}
+
 // DCFResult includes the common valuation contract plus forecasts and terminal
 // diagnostics. For FCFE, Valuation.EnterpriseValue is zero because the model
 // directly discounts equity cash flows; Valuation.EquityValue is the output.
@@ -94,6 +161,7 @@ type DCFResult struct {
 	TerminalValueShare     *float64        `json:"terminal_value_share,omitempty"`
 	ImpliedExitMultiple    *float64        `json:"implied_exit_multiple,omitempty"`
 	ImpliedTerminalGrowth  *float64        `json:"implied_terminal_growth,omitempty"`
+	MarginOfSafety         *MarginOfSafety `json:"margin_of_safety,omitempty"`
 	Alternative            *DCFAlternative `json:"alternative,omitempty"`
 }
 
@@ -360,6 +428,24 @@ func calculateDCF(in DCFInputs, includeTrace bool) (DCFResult, error) {
 			}
 		}
 	}
+	if in.CurrentPrice != nil {
+		mos, err := CalculateMarginOfSafety(perShare, *in.CurrentPrice, in.Currency)
+		if err != nil {
+			return DCFResult{}, err
+		}
+		out.MarginOfSafety = &mos
+		if includeTrace {
+			out.Valuation.Trace = append(out.Valuation.Trace,
+				traceValue("current_price", "Caller-supplied current market price (same currency)", "user input", mos.CurrentPrice, in.Currency),
+				fin.TraceStep{Name: "upside_pct", Description: "Upside or downside relative to current price", Formula: "(per-share value - current price) / current price", Value: mos.UpsidePct, Unit: "fraction"},
+			)
+			if mos.MarginOfSafetyPct != nil {
+				out.Valuation.Trace = append(out.Valuation.Trace,
+					fin.TraceStep{Name: "margin_of_safety_pct", Description: "Discount or premium relative to intrinsic per-share value", Formula: "(per-share value - current price) / per-share value", Value: *mos.MarginOfSafetyPct, Unit: "fraction"},
+				)
+			}
+		}
+	}
 	if err := out.Valuation.Validate(); err != nil {
 		return DCFResult{}, err
 	}
@@ -391,6 +477,9 @@ func validateDCFInputs(in DCFInputs) error {
 	}
 	if in.DilutedShares <= 0 {
 		return invalidDCF("diluted shares must be > 0")
+	}
+	if in.CurrentPrice != nil && (!finite(*in.CurrentPrice) || *in.CurrentPrice <= 0) {
+		return invalidDCF("current price must be finite and > 0")
 	}
 	if in.TaxRate < 0 || in.TaxRate > 1 {
 		return invalidDCF("tax rate must be in [0,1]")

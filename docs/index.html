@@ -95,24 +95,33 @@
           <p>
             Standalone <code>equilens.exe</code> packaged as <code>.zip</code> with
             <code>LICENSE</code>, <code>NOTICE</code>, <code>README.md</code>, and starter server
-            configuration files.
+            configuration files. It is a CLI tool (double-clicking without arguments exits
+            immediately); launch it from a terminal with <code>.\equilens.exe ui</code>.
           </p>
           <a id="dl-windows" class="btn btn-primary" href="https://github.com/doguhanniltextra/Equilens/releases/download/v0.1.0/equilens_v0.1.0_windows_amd64.zip">Download for Windows</a>
         </div>
       </div>
       <div class="note">
+        <strong>Windows setup (unsigned binary):</strong>
+        <ol style="margin: 8px 0; padding-left: 20px;">
+          <li>Extract the <code>.zip</code> archive first — do not run from inside WinRAR or Explorer preview.</li>
+          <li>Unblock the file: right-click <code>equilens.exe</code> → <strong>Properties</strong> → check <strong>Unblock</strong> → <strong>Apply</strong> (or run <code>Unblock-File -Path ".\equilens.exe"</code> in PowerShell).</li>
+          <li>Open PowerShell or CMD in that folder and run <code>.\equilens.exe ui</code>. If SmartScreen shows "Unknown publisher", verify the SHA-256 hash against <a href="https://github.com/doguhanniltextra/Equilens/releases/latest">SHA256SUMS</a> before clicking <strong>More info → Run anyway</strong>.</li>
+        </ol>
+        If <code>127.0.0.1:8080</code> is already in use, pass <code>--addr 127.0.0.1:8081</code>.
         Looking for <code>arm64</code>, macOS, or older versions? See
         <a href="https://github.com/doguhanniltextra/Equilens/releases/latest">all release assets &amp; SHA256SUMS</a>.
-        Because open-source Windows builds are not commercially code-signed yet, SmartScreen may
-        display an "Unknown publisher" prompt — verify the SHA-256 hash before clicking
-        <strong>More info → Run anyway</strong>.
       </div>
       <pre><code># Build directly from source (requires Go 1.23+)
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/equilens ./cmd/equilens
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/equilens.exe ./cmd/equilens
 
-# Start local mode (loopback only, no auth needed)
-./bin/equilens ui</code></pre>
+# Start local mode on Linux / macOS (loopback only, no auth needed)
+./bin/equilens ui
+
+# Windows (PowerShell)
+Unblock-File -Path ".\equilens.exe"
+.\equilens.exe ui</code></pre>
     </section>
 
     <section class="section" id="docs" style="border-bottom: none;">

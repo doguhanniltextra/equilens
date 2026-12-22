@@ -144,3 +144,104 @@ func TestCalculateDCFRejectsInvalidInputs(t *testing.T) {
 }
 
 func scalar(value float64) config.DriverSpec { return config.DriverSpec{Constant: &value} }
+
+func TestCalculateMarginOfSafety(t *testing.T) {
+	t.Run("undervalued", func(t *testing.T) {
+		got, err := CalculateMarginOfSafety(120, 100, "USD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != MarginOfSafetyUndervalued {
+			t.Fatalf("status=%q want %q", got.Status, MarginOfSafetyUndervalued)
+		}
+		if math.Abs(got.UpsidePct-0.20) > 1e-12 {
+			t.Fatalf("upside=%v want 0.20", got.UpsidePct)
+		}
+		if got.MarginOfSafetyPct == nil || math.Abs(*got.MarginOfSafetyPct-(20.0/120.0)) > 1e-12 {
+			t.Fatalf("margin_of_safety=%v want %v", got.MarginOfSafetyPct, 20.0/120.0)
+		}
+	})
+
+	t.Run("equal price is zero and fair", func(t *testing.T) {
+		got, err := CalculateMarginOfSafety(100, 100, "TRY")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != MarginOfSafetyFair {
+			t.Fatalf("status=%q want %q", got.Status, MarginOfSafetyFair)
+		}
+		if got.UpsidePct != 0 || got.MarginOfSafetyPct == nil || *got.MarginOfSafetyPct != 0 {
+			t.Fatalf("expected zero ratios, got %+v", got)
+		}
+	})
+
+	t.Run("overvalued", func(t *testing.T) {
+		got, err := CalculateMarginOfSafety(80, 100, "USD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != MarginOfSafetyOvervalued {
+			t.Fatalf("status=%q want %q", got.Status, MarginOfSafetyOvervalued)
+		}
+		if math.Abs(got.UpsidePct-(-0.20)) > 1e-12 {
+			t.Fatalf("upside=%v want -0.20", got.UpsidePct)
+		}
+		if got.MarginOfSafetyPct == nil || math.Abs(*got.MarginOfSafetyPct-(-0.25)) > 1e-12 {
+			t.Fatalf("margin_of_safety=%v want -0.25", got.MarginOfSafetyPct)
+		}
+	})
+
+	t.Run("non-positive fair value omits mos pct", func(t *testing.T) {
+		got, err := CalculateMarginOfSafety(0, 50, "USD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != MarginOfSafetyOvervalued || got.MarginOfSafetyPct != nil || got.UpsidePct != -1 {
+			t.Fatalf("unexpected non-positive fair value result: %+v", got)
+		}
+	})
+
+	t.Run("invalid current price rejected", func(t *testing.T) {
+		for _, price := range []float64{0, -10, math.NaN(), math.Inf(1), math.Inf(-1)} {
+			if _, err := CalculateMarginOfSafety(100, price, "USD"); err == nil {
+				t.Fatalf("expected error for current price %v", price)
+			}
+		}
+	})
+}
+
+func TestCalculateDCFWithOptionalCurrentPrice(t *testing.T) {
+	in := testDCFInputs()
+	withoutPrice, err := CalculateDCF(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withoutPrice.MarginOfSafety != nil {
+		t.Fatalf("expected nil margin of safety when current price omitted, got %+v", withoutPrice.MarginOfSafety)
+	}
+
+	price := withoutPrice.Valuation.PerShare * 0.8
+	in.CurrentPrice = &price
+	withPrice, err := CalculateDCF(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withPrice.MarginOfSafety == nil || withPrice.MarginOfSafety.Status != MarginOfSafetyUndervalued {
+		t.Fatalf("expected undervalued margin of safety, got %+v", withPrice.MarginOfSafety)
+	}
+	if math.Abs(withPrice.MarginOfSafety.UpsidePct-0.25) > 1e-12 {
+		t.Fatalf("upside=%v want 0.25", withPrice.MarginOfSafety.UpsidePct)
+	}
+	if withPrice.MarginOfSafety.MarginOfSafetyPct == nil || math.Abs(*withPrice.MarginOfSafety.MarginOfSafetyPct-0.20) > 1e-12 {
+		t.Fatalf("mos=%v want 0.20", withPrice.MarginOfSafety.MarginOfSafetyPct)
+	}
+	if withPrice.Valuation.PerShare != withoutPrice.Valuation.PerShare {
+		t.Fatalf("current price must not change DCF per-share value")
+	}
+
+	badPrice := -5.0
+	in.CurrentPrice = &badPrice
+	if _, err := CalculateDCF(in); err == nil {
+		t.Fatal("expected error for negative current_price")
+	}
+}

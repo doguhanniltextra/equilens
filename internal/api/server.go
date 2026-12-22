@@ -189,6 +189,12 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("POST /v1/valuations", s.valuation)
 	mux.HandleFunc("POST /v1/valuations/sensitivity", s.valuationSensitivity)
+	mux.HandleFunc("POST /v1/valuations/multiples", s.simpleMultiples)
+	mux.HandleFunc("POST /v1/valuations/dividend-income", s.dividendIncome)
+	mux.HandleFunc("POST /v1/portfolio/pnl", s.portfolioPnL)
+	mux.HandleFunc("POST /v1/portfolio/concentration", s.portfolioConcentration)
+	mux.HandleFunc("POST /v1/tools/real-return", s.realReturn)
+	mux.HandleFunc("POST /v1/tools/compound-interest", s.compoundInterest)
 	mux.HandleFunc("POST /v1/imports", s.importData)
 	mux.HandleFunc("GET /v1/imports", s.listImports)
 	mux.HandleFunc("DELETE /v1/imports/{id}", s.deleteImport)
@@ -433,7 +439,7 @@ func roleAuthorized(role, method, path string) bool {
 	if path == "/v1/imports" {
 		return (method == http.MethodGet || method == http.MethodPost) && (role == "analyst" || role == "pm" || role == "admin")
 	}
-	if path == "/v1/valuations" || path == "/v1/valuations/sensitivity" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
+	if path == "/v1/valuations" || path == "/v1/valuations/sensitivity" || path == "/v1/valuations/multiples" || path == "/v1/valuations/dividend-income" || path == "/v1/portfolio/pnl" || path == "/v1/portfolio/concentration" || path == "/v1/tools/real-return" || path == "/v1/tools/compound-interest" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
 		return method == http.MethodPost && (role == "analyst" || role == "pm" || role == "admin")
 	}
 	return false
@@ -595,7 +601,16 @@ func makeDCFReport(req valuationRequest, result valuation.DCFResult, runID strin
 	r := report.NewReport(meta)
 	r.Trace = append([]fin.TraceStep(nil), result.Valuation.Trace...)
 	r.Warnings = append(r.Warnings, result.Valuation.Warnings...)
-	r.ExecutiveSummary = report.Section{ID: "executive_summary", Title: "Executive Summary", Available: true, Metrics: []report.MetricRow{{Label: "Per-share value", Value: fmt.Sprintf("%.6g", result.Valuation.PerShare), Currency: string(result.Valuation.Currency)}, {Label: "Equity value", Value: fmt.Sprintf("%.6g", result.Valuation.EquityValue), Currency: string(result.Valuation.Currency)}}}
+	execMetrics := []report.MetricRow{{Label: "Per-share value", Value: fmt.Sprintf("%.6g", result.Valuation.PerShare), Currency: string(result.Valuation.Currency)}, {Label: "Equity value", Value: fmt.Sprintf("%.6g", result.Valuation.EquityValue), Currency: string(result.Valuation.Currency)}}
+	if result.MarginOfSafety != nil {
+		execMetrics = append(execMetrics, report.MetricRow{Label: "Current price", Value: fmt.Sprintf("%.6g", result.MarginOfSafety.CurrentPrice), Currency: string(result.Valuation.Currency)})
+		execMetrics = append(execMetrics, report.MetricRow{Label: "Upside vs. price", Value: fmt.Sprintf("%.2f%%", result.MarginOfSafety.UpsidePct*100)})
+		if result.MarginOfSafety.MarginOfSafetyPct != nil {
+			execMetrics = append(execMetrics, report.MetricRow{Label: "Margin of safety", Value: fmt.Sprintf("%.2f%%", *result.MarginOfSafety.MarginOfSafetyPct*100)})
+		}
+		execMetrics = append(execMetrics, report.MetricRow{Label: "Price status", Value: string(result.MarginOfSafety.Status)})
+	}
+	r.ExecutiveSummary = report.Section{ID: "executive_summary", Title: "Executive Summary", Available: true, Metrics: execMetrics}
 	r.DCFBreakdown = report.Section{ID: "dcf_breakdown", Title: "DCF Breakdown", Available: true, Note: "Detailed forecast is included in result.", Metrics: []report.MetricRow{{Label: "Enterprise value", Value: fmt.Sprintf("%.6g", result.Valuation.EnterpriseValue), Currency: string(result.Valuation.Currency)}, {Label: "Present value of terminal value", Value: fmt.Sprintf("%.6g", result.PresentValueOfTerminal), Currency: string(result.Valuation.Currency)}}}
 	inputs := req.Inputs
 	add := func(name string, value float64, unit string) {
@@ -619,6 +634,9 @@ func makeDCFReport(req valuationRequest, result valuation.DCFResult, runID strin
 	add("Minority interest", inputs.MinorityInterest, string(inputs.Currency))
 	add("Preferred equity", inputs.PreferredEquity, string(inputs.Currency))
 	add("Diluted shares", inputs.DilutedShares, "shares")
+	if inputs.CurrentPrice != nil {
+		add("Current price", *inputs.CurrentPrice, string(inputs.Currency))
+	}
 	add("Forecast years", float64(inputs.Config.ForecastYears), "years")
 	add("Fade years", float64(inputs.Config.FadeYears), "years")
 	r.Assumptions = append(r.Assumptions,
