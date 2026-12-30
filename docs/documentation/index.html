@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation Overview — Equilens</title>
+  <meta name="description"
+    content="Detailed English overview of Equilens: what it does, its goals, target audience, usage modes, implemented features, and scope boundaries.">
+  <link rel="stylesheet" href="../static/site.css">
+  <script src="../static/site.js"></script>
+</head>
+
+<body class="docs-page">
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="../index.html">
+        <span class="brand-mark">E</span>
+        <span>Equilens</span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="../index.html">Home</a>
+        <a href="../index.html#download">Download</a>
+        <a href="../docs.html">Docs</a>
+        <a class="active" href="index.html">Overview</a>
+        <a href="https://github.com/doguhanniltextra/Equilens">GitHub</a>
+        <button id="theme-toggle" class="theme-toggle" type="button">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="toc" aria-label="On this page">
+      <p class="toc-title">Documentation</p>
+      <ul>
+        <li><a href="#status">Current status</a></li>
+        <li><a href="#what-it-does">1. What it does</a></li>
+        <li><a href="#purpose">2. Purpose &amp; goals</a></li>
+        <li><a href="#audience">3. Who it is for</a></li>
+      </ul>
+      <p class="toc-group">Usage &amp; features</p>
+      <ul>
+        <li><a href="#how-to-use">4. How it is used</a></li>
+        <li class="toc-sub"><a href="#local-ui">A. Local Web UI</a></li>
+        <li class="toc-sub"><a href="#cli">B. CLI workflows</a></li>
+        <li class="toc-sub"><a href="#server">C. Self-hosted server &amp; API</a></li>
+        <li class="toc-sub"><a href="#containers">D. Containers &amp; releases</a></li>
+        <li><a href="#features">5. Features</a></li>
+        <li class="toc-sub"><a href="#drifts-and-security">Docs drift &amp; security notes</a></li>
+      </ul>
+      <p class="toc-group">Boundaries</p>
+      <ul>
+        <li><a href="#not-for">6. Who it is not for</a></li>
+      </ul>
+    </aside>
+
+    <article class="docs-content">
+      <div class="eyebrow">Apache 2.0 · Single Binary · v0.1.0 MVP</div>
+      <h1>Equilens Project Overview</h1>
+      <p class="lead">
+        <strong>Equilens</strong> is an open-source (<strong>Apache 2.0</strong>) Go financial
+        analysis tool for company valuation, portfolio analysis, and quantitative risk measurement,
+        distributed as a <strong>single binary</strong>. It combines a transport-neutral
+        calculation core, a command-line interface (CLI), a REST HTTP API, a reporting engine, and
+        an embedded React/TypeScript web interface.
+      </p>
+
+      <section id="status">
+        <h2>Current status summary</h2>
+        <p>
+          Equilens is in the MVP stage (tagged <code>v0.1.0</code>, under active development).
+          Alongside the codebase, a current security review documents <strong>24 findings</strong>
+          under <code>.agents/security/README.md</code> (see
+          <a href="#drifts-and-security">important notes below</a>).
+        </p>
+        <div class="stats-row">
+          <div class="stat-item">
+            <span class="stat-label">Release</span>
+            <strong class="stat-value">v0.1.0</strong>
+            <span class="stat-meta">MVP · Active dev</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Go source</span>
+            <strong class="stat-value">105 files</strong>
+            <span class="stat-meta">~22,685 lines</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Go tests</span>
+            <strong class="stat-value">57 files</strong>
+            <span class="stat-meta">~8,635 lines</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Frontend</span>
+            <strong class="stat-value">4 files</strong>
+            <span class="stat-meta">~4,957 lines</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="what-it-does">
+        <h2>1. What does Equilens do?</h2>
+        <p>Equilens brings three core financial workflows together under one roof:</p>
+        <ol>
+          <li>
+            <strong>Company Valuation:</strong> Derives intrinsic value from financial statements
+            or manually supplied assumptions (FCFF/FCFE DCF, DDM, Residual Income), relative
+            multiples (P/E, P/B, EV/EBITDA, EV/EBIT, EV/Sales), cost of capital (CAPM / WACC),
+            sensitivity/scenario/tornado analyses, deterministic Monte Carlo simulations, and
+            <em>Football Field</em> valuation ranges comparing methods side by side.
+          </li>
+          <li>
+            <strong>Portfolio &amp; Risk Analysis:</strong> Computes portfolio returns from price
+            or return series, covariance matrices (Sample / Ledoit-Wolf shrinkage with PSD repair),
+            volatility (Historical, EWMA, Rolling, Parkinson, Garman-Klass), Value-at-Risk and
+            Expected Shortfall (VaR / ES), maximum drawdown, performance ratios (Sharpe, Sortino,
+            Treynor, Calmar, Information Ratio), Euler risk attribution, historical/factor/reverse
+            stress tests, VaR backtesting (Kupiec, Christoffersen, Basel traffic light),
+            transaction-cost rebalancing simulations, multi-lot P&amp;L, and concentration checks
+            (HHI).
+          </li>
+          <li>
+            <strong>Data Validation, Traceability &amp; Reporting:</strong> Reads CSV, JSON, and
+            XLSX (first worksheet, zero external dependencies) files; flags missing trading days,
+            OHLC inconsistencies, return outliers, split jumps, and currency/inflation-basis
+            mismatches. Exports results in <code>table</code>, <code>json</code>, <code>csv</code>,
+            <code>md</code>, or offline <code>html</code> (with inline SVG charts), including every
+            formula step (<code>trace</code>), assumption, warning, seed, and SHA-256 hash.
+          </li>
+        </ol>
+        <p>
+          In addition, it ships quick calculators for everyday individual workflows: compound
+          interest/savings projections, Fisher real-return comparisons, passive dividend income
+          schedules, simple peer-multiple comparisons, multi-lot average cost &amp; P&amp;L, and
+          portfolio concentration checks.
+        </p>
+      </section>
+
+      <section id="purpose">
+        <h2>2. What is the project's purpose?</h2>
+        <p>
+          As outlined in
+          <a href="https://github.com/doguhanniltextra/Equilens/blob/master/README.md">README.md</a>,
+          <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/methodology.md">methodology.md</a>,
+          and the architecture decision records (ADRs), Equilens has six primary goals:
+        </p>
+        <div class="grid-2 doc-cards">
+          <div class="card">
+            <span class="card-meta">Architecture</span>
+            <h3>Transport-neutral, auditable core</h3>
+            <p>
+              Keep financial math completely isolated from the CLI, HTTP API, and data providers
+              (<a
+                href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/adr/0003-data-and-core-boundaries.md">ADR
+                0003</a>).
+              The exact same engine produces identical outputs in the terminal, web UI, API, or as
+              an imported Go library.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-meta">Determinism</span>
+            <h3>Bit-for-bit reproducibility</h3>
+            <p>
+              Monte Carlo simulations with identical inputs, <code>seed</code>, and chunking
+              produce <strong>bit-identical</strong> outputs regardless of worker count
+              (<a
+                href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/adr/0002-deterministic-monte-carlo.md">ADR
+                0002</a>).
+              Every report records <code>config_hash</code>, <code>data_hash</code>,
+              <code>seed</code>, <code>workers</code>, and software version.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-meta">Transparency</span>
+            <h3>No silent assumptions</h3>
+            <p>
+              Invalid fields, missing FX rates, weights that do not sum to 1, inflation-basis
+              mismatches, or positive semi-definite (PSD) repairs are never silently patched;
+              they return explicit error codes or structured warnings (<code>fin.Warning</code>).
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-meta">Footprint</span>
+            <h3>Minimal dependencies &amp; ops overhead</h3>
+            <p>
+              Runs with zero required database setup and no Node.js runtime as a single static Go
+              binary — locally (loopback UI / CLI) or as a team/enterprise server (API keys or
+              HTTPS OIDC + JSONL audit logs).
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-meta">Emerging markets</span>
+            <h3>Inflation &amp; multi-currency awareness</h3>
+            <p>
+              Explicit <code>nominal</code>, <code>inflation_adjusted</code>, and
+              <code>ias29_adjusted</code> basis tags, Fisher conversions, country risk premium
+              (CRP), and ISO 4217 validation including <code>TRY</code>
+              (<a
+                href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/valuation/INFLATION.md">INFLATION.md</a>)
+              help reduce valuation mistakes in high-inflation markets.
+            </p>
+          </div>
+          <div class="card">
+            <span class="card-meta">Scope</span>
+            <h3>Educational &amp; analytical support</h3>
+            <p>
+              Designed to provide a transparent, inspectable calculation workspace — not to give
+              investment advice or generate automated trade signals.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="audience">
+        <h2>3. Who is it for?</h2>
+        <ul>
+          <li>
+            <strong>Individual value investors &amp; finance enthusiasts:</strong> Those who prefer
+            uploading their own financial data instead of maintaining fragile spreadsheets, to run
+            DCF, Margin of Safety, sensitivity heatmaps, P/E–P/B–EV/EBITDA, dividend income,
+            average cost/P&amp;L, compound interest, and inflation-adjusted real returns.
+          </li>
+          <li>
+            <strong>Equity &amp; portfolio analysts (<code>analyst</code>, <code>pm</code>):</strong>
+            Teams performing company valuation, scenario/tornado analysis, <em>football field</em>
+            comparisons, portfolio risk measurement (VaR/ES, stress tests, drawdown, attribution),
+            and side-by-side run comparisons (<code>runs/compare</code>).
+          </li>
+          <li>
+            <strong>Risk &amp; audit roles (<code>auditor</code>, <code>admin</code>):</strong>
+            Internal stakeholders who review VaR backtest outcomes, calculation traces
+            (<code>trace</code>), input/config SHA-256 hashes, JSONL audit logs, and the
+            <code>/metrics</code> endpoint.
+          </li>
+          <li>
+            <strong>Quantitative / backend Go developers:</strong> Engineers who want to embed or
+            integrate <code>internal/valuation</code>, <code>internal/risk</code>,
+            <code>internal/portfolio</code>, <code>internal/mathx</code>,
+            <code>internal/report</code>, and <code>internal/data</code> directly or over HTTP
+            into their own workflows and automation.
+          </li>
+          <li>
+            <strong>Self-hosted / offline small-to-medium teams:</strong> Teams that want a single
+            binary running on their own Linux/Windows server or container environment without
+            sending data to external cloud SaaS platforms.
+          </li>
+        </ul>
+      </section>
+
+      <section id="how-to-use">
+        <h2>4. How is it used?</h2>
+        <p>
+          The single executable entrypoint
+          (<a
+            href="https://github.com/doguhanniltextra/Equilens/blob/master/cmd/equilens/main.go">cmd/equilens/main.go</a>)
+          supports four modes. Building requires Go 1.23+ (<code>internal/ui/dist</code> is
+          already embedded in the repository; rebuilding the UI requires Node.js 20+ and
+          <code>make build-ui</code>):
+        </p>
+        <pre><code>go build ./cmd/equilens
+# or build a static binary with Makefile
+make build</code></pre>
+
+        <h3 id="local-ui">A) Local Web UI (<code>equilens ui</code>)</h3>
+        <p>
+          Binds strictly to loopback (<code>127.0.0.1</code>, <code>::1</code>,
+          <code>localhost</code>) with authentication disabled and rejects non-loopback addresses
+          (<a href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/cli/cmd_util.go">cmd_util.go</a>):
+        </p>
+        <pre><code>equilens ui --addr 127.0.0.1:8080 --no-open</code></pre>
+        <p>
+          The web interface provides 4 main views (keyboard shortcuts <code>1</code>–<code>4</code>,
+          run with <code>Ctrl/Cmd+Enter</code>) plus a <strong>Run history</strong> drawer:
+        </p>
+        <ul>
+          <li><strong>Valuation:</strong> FCFF DCF form, margin-of-safety banner, valuation range bar, FCFF/PV bar
+            chart, interactive WACC × terminal-growth sensitivity heatmap, assumptions, calculation trace, and
+            <code>json/csv/md/html/table</code> report downloads.
+          </li>
+          <li><strong>Portfolio &amp; risk:</strong> Historical (uploaded price dataset or manual returns + 1-day
+            backtest), Parametric Normal, Cornish-Fisher, Monte Carlo VaR/ES, and Reverse Stress testing.</li>
+          <li><strong>Import data:</strong> Drag-and-drop CSV, JSON, or XLSX uploads up to 20 MB with server-side
+            validation, one-click transfer of fundamentals into DCF, or routing price series into risk analysis.</li>
+          <li><strong>Quick tools:</strong> Multiples, Dividend income, Portfolio P&amp;L (with
+            <code>localStorage</code> draft persistence), Real return, and Compound interest.
+          </li>
+          <li><strong>Run history:</strong> List saved runs, reopen results, cancel active jobs, and compare 2–3 runs
+            side by side.</li>
+        </ul>
+
+        <h3 id="cli">B) Command-Line Interface (CLI)</h3>
+        <p>
+          Run batch or automated workflows using YAML config files or direct flags
+          (<a href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/cli/cli.go">cli.go</a>,
+          <a href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/cli/cmd_value.go">cmd_value.go</a>,
+          <a href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/cli/cmd_risk.go">cmd_risk.go</a>,
+          <a
+            href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/cli/cmd_tools.go">cmd_tools.go</a>):
+        </p>
+        <pre><code>equilens value -c val.yaml --sensitivity --monte-carlo -f md -o out/acme.md
+equilens value --batch list.yaml -f json -o out/ --fail-fast
+equilens risk var -c risk.yaml --method all --confidence 0.95,0.99
+equilens risk backtest -c risk.yaml --window 60 --method historical
+equilens risk stress -c risk.yaml --factor equity=-0.20,rates=100bps
+equilens risk stress -c risk.yaml --reverse --target-loss 0.15
+equilens risk drawdown -c risk.yaml --top 5
+equilens risk ratios -c risk.yaml --periods-per-year 252
+equilens risk attribution -c risk.yaml
+equilens risk rebalance -c risk.yaml --cost-bps 10 --dates 2025-03-31,2025-06-30
+equilens data validate --provider xlsx --path prices.xlsx --kind prices --strict
+equilens explain --run report.json --section all --verify-hash
+equilens tools compound --currency TRY --initial 10000 --monthly 2500 --return 0.20 --years 10 --inflation 0.15
+equilens tools real-return --nominal 0.40 --benchmark inflation=0.45,usd=0.30,gold=0.50
+equilens tools multiples --currency TRY --ticker ACME --price 100 --eps 10 --pe-peers 12,14,16
+equilens tools dividend-income --currency TRY --shares 1000 --price 50 --dps 2.5 --growth 0.10 --tax 0.10
+equilens tools pnl --currency TRY --lots ACME:10:100:130:5,ACME:10:120:130
+equilens tools concentration --weights AAPL=0.45,MSFT=0.35,GOOG=0.20
+equilens version --format json</code></pre>
+        <p>
+          Standardized exit codes are supported: <code>0</code> success, <code>1</code> runtime
+          error, <code>2</code> usage error, <code>3</code> file conflict (without
+          <code>--overwrite</code>), <code>124</code> timeout, and <code>130</code> signal
+          cancellation.
+        </p>
+
+        <h3 id="server">C) Self-Hosted Server / API (<code>equilens serve</code>)</h3>
+        <p>
+          Multi-user deployment configured via <code>server.yaml</code> and documented in
+          <a
+            href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/server-quickstart.md">server-quickstart.md</a>:
+        </p>
+        <pre><code>equilens serve --config server.yaml</code></pre>
+        <ul>
+          <li><code>auth.mode</code>: <code>none</code> (loopback only), <code>api_key</code> (<code>sha256:</code>
+            digests verified via <code>X-API-Key</code>), or <code>oidc</code> (HTTPS issuer + JWKS + RS256 Bearer
+            tokens + browser Authorization Code + PKCE popup flow).</li>
+          <li><code>storage.mode</code>: <code>memory</code> (ephemeral) or <code>file</code> (atomic JSON snapshot
+            <code>&lt;path&gt;/state.json</code>, schema v1, cross-process lockfile coordination; in-flight jobs
+            interrupted by restart are marked <code>failed</code>).
+          </li>
+          <li><code>audit.enabled</code>: Append-only JSONL security/activity log (<code>0600</code> permissions, with
+            SHA-256 request and response digests).</li>
+        </ul>
+        <p>
+          <strong>Full API surface</strong>
+          (<a href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/api/server.go">server.go</a>,
+          <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/openapi.yaml">openapi.yaml</a>):
+        </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th>Endpoints</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Health / Metrics / Identity</strong></td>
+                <td><code>GET /healthz</code>, <code>GET /readyz</code>, <code>GET /metrics</code>
+                  (<code>auditor</code>/<code>admin</code>), <code>GET /v1/me</code>, <code>GET /ui-config</code></td>
+              </tr>
+              <tr>
+                <td><strong>Valuation</strong></td>
+                <td><code>POST /v1/valuations</code> (sync or <code>async: true</code> → <code>202 Accepted</code>),
+                  <code>/sensitivity</code>, <code>/tornado</code>, <code>/scenarios</code>, <code>/ddm</code>,
+                  <code>/monte-carlo</code>, <code>/football-field</code>, <code>/multiples</code>,
+                  <code>/dividend-income</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Portfolio &amp; Tools</strong></td>
+                <td><code>POST /v1/portfolio/pnl</code>, <code>/concentration</code>, <code>/rebalance</code>,
+                  <code>POST /v1/tools/real-return</code>, <code>/compound-interest</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Data</strong></td>
+                <td><code>POST /v1/data/validate</code>, <code>POST /v1/imports</code>, <code>GET /v1/imports</code>,
+                  <code>GET /v1/imports/{id}/validate</code>, <code>DELETE /v1/imports/{id}</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Risk</strong></td>
+                <td><code>POST /v1/risk/var</code>, <code>/dashboard</code>, <code>/backtest</code>,
+                  <code>/stress</code>, <code>/attribution</code>
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Run Management</strong></td>
+                <td><code>GET /v1/runs</code>, <code>GET /v1/runs/compare?ids=...</code>,
+                  <code>GET /v1/runs/{id}</code>, <code>GET /v1/runs/{id}/report?format=...</code>,
+                  <code>DELETE /v1/runs/{id}</code>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="containers">D) Containers &amp; Multi-Platform Packages</h3>
+        <ul>
+          <li>
+            <strong>Container:</strong>
+            <a href="https://github.com/doguhanniltextra/Equilens/blob/master/Dockerfile">Dockerfile</a>
+            uses a 3-stage build (<code>node:20-alpine</code> → <code>golang:1.23-alpine</code> →
+            <code>FROM scratch</code>), runs non-root (<code>65532:65532</code>), has no shell, and
+            works with <code>readOnlyRootFilesystem</code>.
+          </li>
+          <li>
+            <strong>Cross-platform binaries:</strong>
+            <a
+              href="https://github.com/doguhanniltextra/Equilens/blob/master/scripts/release-local.sh">scripts/release-local.sh</a>
+            produces <code>CGO_ENABLED=0</code> builds and <code>SHA256SUMS</code> for
+            <code>linux/amd64</code>, <code>linux/arm64</code>, <code>darwin/amd64</code>,
+            <code>darwin/arm64</code>, and <code>windows/amd64</code>.
+          </li>
+        </ul>
+      </section>
+
+      <section id="features">
+        <h2>5. What are the features?</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Implemented features</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Cost of capital</strong></td>
+                <td>CAPM (<code>rf + beta × ERP + CRP + size_premium</code>), raw beta, Blume adjustment
+                  (<code>0.67β + 0.33</code>), Hamada unlevering/relevering, target/market/book-weighted WACC,
+                  <code>WACC &gt; g</code> spread check.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Valuation models</strong></td>
+                <td>FCFF and FCFE DCF (constant, annual series, or <code>linear</code>/<code>step</code> ramp drivers,
+                  <code>fade_years</code>, mid-year discounting, Gordon / Exit Multiple / Both terminal value,
+                  ROIC/reinvestment consistency fields, margin of safety); Gordon, Two-Stage, and H-Model DDM; Residual
+                  Income; relative multiples (median/mean/trimmed mean, winsorization, regression driver,
+                  inflation/currency filters); Football Field.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Uncertainty analysis</strong></td>
+                <td>Two-way sensitivity grid (up to 25 steps on API), one-way Tornado analysis, probability-weighted
+                  scenario analysis, deterministic parallel Monte Carlo powered by
+                  <code>SplitMix64 + PCG + Box-Muller</code> (<code>normal</code>, <code>triangular</code>,
+                  <code>lognormal</code>, <code>beta</code>, <code>uniform</code>, correlation support, and
+                  memory-bounded streaming quantiles via 8192-bin histograms).
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Inflation &amp; currency</strong></td>
+                <td><code>nominal</code>, <code>inflation_adjusted</code>, and <code>ias29_adjusted</code> basis
+                  validation; Fisher real↔nominal conversions; inflation-differential currency rate conversion
+                  (<code>ConvertNominalCurrencyRate</code>); ISO 4217 validation.</td>
+              </tr>
+              <tr>
+                <td><strong>Risk &amp; portfolio</strong></td>
+                <td>Simple/log return alignment; Historical, EWMA (<code>λ = 0.94</code>), Rolling, Parkinson, and
+                  Garman-Klass volatility; Beta; Sample &amp; Ledoit-Wolf (2004) covariance shrinkage with transparent
+                  PSD repair; Historical (Hyndman-Fan Type 7), Parametric Normal, Cornish-Fisher, and Monte Carlo
+                  (Normal / Student-t) VaR &amp; ES; drawdown episodes; Sharpe, Sortino, Treynor, Calmar, Tracking
+                  Error, Information Ratio; Kupiec (1995), Christoffersen (1998), and Basel (1996) traffic-light
+                  backtest; Euler volatility/VaR/ES attribution; historical replay, factor, and reverse stress tests;
+                  transaction-cost (bps) rebalancing; multi-lot P&amp;L (including <code>CalculatePnLWithFX</code>),
+                  HHI, and concentration warnings.</td>
+              </tr>
+              <tr>
+                <td><strong>Quick finance tools</strong></td>
+                <td>Compound interest/savings (inflation-adjusted real balance, <code>CalculateCAGR</code>, goal solver
+                  <code>SolveCompoundGoal</code>), Fisher real return (vs. inflation/USD/gold benchmarks), simple
+                  multiples comparison (<code>P/E</code>, <code>P/B</code>, <code>EV/EBITDA</code>), dividend yield and
+                  gross/net passive income schedule (plus optional Gordon DDM).
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Data layer</strong></td>
+                <td>CSV, JSON, and stdlib-only XLSX reader (<code>internal/data/xlsx</code>); price gap, OHLC integrity,
+                  z-score outlier, split-jump, <code>adj_close</code> consistency, and fundamentals checks; two-tier
+                  (in-memory LRU + disk) content-addressed cache (<code>internal/data/cache</code>); generic REST
+                  provider with SSRF, redirect, rate-limit, and secret-redaction guards
+                  (<code>internal/data/httpprovider</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Reporting &amp; UI</strong></td>
+                <td><code>table</code>, <code>json</code>, <code>csv</code>, <code>md</code>, and offline
+                  <code>html</code> reports with inline SVG; custom dependency-free SVG charts in the Web UI, CSV
+                  export/copy, <code>localStorage</code> draft saving, sensitivity heatmap, run history, and run
+                  comparison.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Security &amp; operations</strong></td>
+                <td>RBAC (<code>analyst</code>, <code>pm</code>, <code>auditor</code>, <code>admin</code>), scopes, and
+                  tenant (<code>org_id</code>) isolation; constant-time (<code>subtle.ConstantTimeCompare</code>)
+                  SHA-256 API-key validation; HTTPS-enforced RS256 OIDC + PKCE; body-size and rate limits; concurrency
+                  semaphore; graceful shutdown; JSONL audit log; <code>/healthz</code>, <code>/readyz</code>,
+                  <code>/metrics</code>.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="note note-warn" id="drifts-and-security">
+          <strong>Important note — minor docs-vs-code drifts &amp; security findings:</strong>
+          <ul>
+            <li>
+              <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/adr/0004-api-auth-deployment.md">ADR
+                0004</a>
+              and part of
+              <a href="https://github.com/doguhanniltextra/Equilens/blob/master/README.md">README.md</a>
+              still describe run storage as &ldquo;in-memory&rdquo; only, whereas the current code
+              implements persistent <code>storage.mode: file</code> (<code>state.json</code>) in
+              <a
+                href="https://github.com/doguhanniltextra/Equilens/blob/master/internal/store/file.go">internal/store/file.go</a>.
+            </li>
+            <li>
+              <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/methodology.md">methodology.md</a>
+              and
+              <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/adr/0001-float64.md">ADR 0001</a>
+              mention &ldquo;Gonum&rdquo; interoperability, though <code>go.mod</code> has no Gonum
+              dependency — numerical routines are written from scratch using the Go standard library.
+            </li>
+            <li>
+              <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/validation.md">validation.md</a>
+              states that golden render snapshots are not present yet, while
+              <code>testdata/golden/</code> already contains golden files in all 5 output formats.
+            </li>
+            <li>
+              <strong>Security readiness:</strong> According to the local security audit
+              (<code>.agents/security/02-bulgular.md</code>), the current version is not yet
+              considered &ldquo;security-complete&rdquo; for either local or internal-network server
+              use. The 3 highlighted critical items are: an infinite <code>useEffect([uiAuth])</code>
+              loop in <code>web/src/main.tsx</code> causing excessive requests and
+              <code>out/audit.jsonl</code> bloat (<code>SEC-01</code>, which grew to 1.4 GB during
+              local auditing), missing <code>Host</code>/<code>Origin</code>/CSRF validation in
+              <code>equilens ui</code> mode (<code>SEC-02</code>), and unbounded
+              <code>columnIndex()</code> memory allocation in <code>internal/data/xlsx/xlsx.go</code>
+              (<code>SEC-03</code>).
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="not-for">
+        <h2>6. Who is it not for?</h2>
+        <p>Based on the documentation and architectural boundaries, Equilens is <strong>not</strong> suited for:</p>
+        <ul>
+          <li>
+            <strong>Users seeking built-in live market data, news, or a trading terminal:</strong>
+            No exchange data, provider licenses, or live price feeds are bundled
+            (<a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/deployment.md">deployment.md</a>).
+            Users must supply CSV/JSON/XLSX files or wire up their own data provider.
+          </li>
+          <li>
+            <strong>Live trading, brokerage integration, or high-frequency trading (HFT):</strong>
+            There is no order routing, brokerage portfolio sync, or microsecond pricing/execution
+            engine.
+          </li>
+          <li>
+            <strong>Cent-exact accounting, tax ledgers, and reconciliation:</strong> Core
+            calculations use IEEE-754 <code>float64</code>
+            (<a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/adr/0001-float64.md">ADR 0001</a>);
+            fixed-decimal ledger accounting and penny-exact reconciliation are out of scope.
+          </li>
+          <li>
+            <strong>Investment advice or automated buy/sell signals:</strong> Outputs strictly
+            reflect caller-supplied data and assumptions; bad inputs or flawed assumptions distort
+            results directly
+            (<a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/validation.md">validation.md</a>).
+          </li>
+          <li>
+            <strong>Advanced derivatives pricing, econometrics, or optimization:</strong> Per
+            <a href="https://github.com/doguhanniltextra/Equilens/blob/master/docs/methodology.md">methodology.md</a>,
+            <strong>GARCH</strong>, <strong>multi-factor Fama-French models</strong>,
+            <strong>efficient-frontier / risk-parity optimization</strong>,
+            <strong>option pricing</strong>, an <strong>Excel add-in</strong>, and a
+            <strong>Python SDK</strong> are unimplemented roadmap items.
+          </li>
+          <li>
+            <strong>High-throughput, large-scale multi-node production out of the box:</strong>
+            Built-in persistence is either <code>memory</code> or lockfile-backed
+            <code>state.json</code> (<code>file</code>). Larger deployments need a PostgreSQL /
+            object-storage adapter implementing <code>internal/store.Store</code>.
+          </li>
+          <li>
+            <strong>Regulatory capital certification or a built-in enterprise IdP:</strong> The
+            Basel traffic-light output is an analytical diagnostic, not regulatory certification.
+            TLS/mTLS termination and user management rely on an external reverse proxy
+            (Nginx/Caddy/Ingress) and external OIDC provider or API-key management.
+          </li>
+          <li>
+            <strong>Direct internet-facing or multi-tenant SaaS before hardening:</strong> Do not
+            expose Equilens directly to the public internet or untrusted multi-tenant production
+            until the <code>.agents/security/</code> findings (especially
+            <code>SEC-01</code>–<code>SEC-10</code>) are resolved.
+          </li>
+        </ul>
+      </section>
+    </article>
+  </div>
+
+  <footer class="site-footer">
+    <span>Equilens · Apache License 2.0 · Analytical tool, not investment advice.</span>
+    <div class="footer-links">
+      <a href="../index.html">Home</a>
+      <a href="../docs.html">Docs</a>
+      <a href="../index.html#download">Download</a>
+      <a href="https://github.com/doguhanniltextra/Equilens">GitHub</a>
+      <a href="https://github.com/doguhanniltextra/Equilens/blob/master/LICENSE">License</a>
+    </div>
+  </footer>
+</body>
+
+</html>

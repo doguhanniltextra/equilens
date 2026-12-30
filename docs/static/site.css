@@ -447,6 +447,77 @@ th {
   scroll-margin-top: 76px;
 }
 
+.docs-content h3[id] {
+  scroll-margin-top: 76px;
+}
+
+.toc li.toc-sub a {
+  padding-left: 26px;
+  font-size: 0.81rem;
+  color: var(--text-faint);
+}
+
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0 6px;
+}
+
+.stat-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+
+.stat-value {
+  font-size: 1.2rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.stat-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.doc-cards {
+  margin-top: 16px;
+}
+
+.note-warn {
+  border-left-color: #c97b32;
+  background: #fdf6ee;
+}
+
+[data-theme="dark"] .note-warn {
+  border-left-color: #d9934c;
+  background: #1f1912;
+}
+
+.note ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.note li {
+  font-size: 0.88rem;
+  margin-bottom: 6px;
+}
+
 .docs-content h2 {
   margin: 0 0 12px;
   font-size: 1.38rem;
@@ -512,6 +583,9 @@ th {
   .grid-2 {
     grid-template-columns: 1fr;
   }
+  .stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .docs-layout {
     grid-template-columns: 1fr;
     gap: 24px;
@@ -525,8 +599,17 @@ th {
   .hero {
     padding: 56px 0 44px;
   }
+  .header-inner {
+    height: auto;
+    min-height: 60px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    flex-wrap: wrap;
+  }
   .nav {
     gap: 12px;
     font-size: 0.84rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }

@@ -1,13 +1,16 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Equilens — Valuation &amp; Portfolio Risk Engine</title>
-  <meta name="description" content="Open-source single-binary Go tool for deterministic company valuation and portfolio risk analysis. Run locally or self-host for your team.">
-  <link rel="stylesheet" href="site.css">
-  <script src="site.js"></script>
+  <meta name="description"
+    content="Open-source single-binary Go tool for deterministic company valuation and portfolio risk analysis. Run locally or self-host for your team.">
+  <link rel="stylesheet" href="./static/site.css">
+  <script src="./static/site.js"></script>
 </head>
+
 <body>
   <header class="site-header">
     <div class="header-inner">
@@ -36,7 +39,7 @@
       </p>
       <div class="actions">
         <a class="btn btn-primary" href="#download">Download</a>
-        <a class="btn" href="docs.html">Read the docs</a>
+        <a class="btn" href="documentation/index.html">Documentation</a>
       </div>
     </section>
 
@@ -87,7 +90,9 @@
             <code>NOTICE</code>, <code>README.md</code>, and starter server configuration files.
             Also available for <code>arm64</code>.
           </p>
-          <a id="dl-linux" class="btn btn-primary" href="https://github.com/doguhanniltextra/Equilens/releases/download/v0.1.0/equilens_v0.1.0_linux_amd64.tar.gz">Download for Linux</a>
+          <a id="dl-linux" class="btn btn-primary"
+            href="https://github.com/doguhanniltextra/Equilens/releases/download/v0.1.0/equilens_v0.1.0_linux_amd64.tar.gz">Download
+            for Linux</a>
         </div>
         <div class="card">
           <span class="card-meta">Windows · x86_64</span>
@@ -98,15 +103,22 @@
             configuration files. It is a CLI tool (double-clicking without arguments exits
             immediately); launch it from a terminal with <code>.\equilens.exe ui</code>.
           </p>
-          <a id="dl-windows" class="btn btn-primary" href="https://github.com/doguhanniltextra/Equilens/releases/download/v0.1.0/equilens_v0.1.0_windows_amd64.zip">Download for Windows</a>
+          <a id="dl-windows" class="btn btn-primary"
+            href="https://github.com/doguhanniltextra/Equilens/releases/download/v0.1.0/equilens_v0.1.0_windows_amd64.zip">Download
+            for Windows</a>
         </div>
       </div>
       <div class="note">
         <strong>Windows setup (unsigned binary):</strong>
         <ol style="margin: 8px 0; padding-left: 20px;">
           <li>Extract the <code>.zip</code> archive first — do not run from inside WinRAR or Explorer preview.</li>
-          <li>Unblock the file: right-click <code>equilens.exe</code> → <strong>Properties</strong> → check <strong>Unblock</strong> → <strong>Apply</strong> (or run <code>Unblock-File -Path ".\equilens.exe"</code> in PowerShell).</li>
-          <li>Open PowerShell or CMD in that folder and run <code>.\equilens.exe ui</code>. If SmartScreen shows "Unknown publisher", verify the SHA-256 hash against <a href="https://github.com/doguhanniltextra/Equilens/releases/latest">SHA256SUMS</a> before clicking <strong>More info → Run anyway</strong>.</li>
+          <li>Unblock the file: right-click <code>equilens.exe</code> → <strong>Properties</strong> → check
+            <strong>Unblock</strong> → <strong>Apply</strong> (or run <code>Unblock-File -Path ".\equilens.exe"</code>
+            in PowerShell).</li>
+          <li>Open PowerShell or CMD in that folder and run <code>.\equilens.exe ui</code>. If SmartScreen shows
+            "Unknown publisher", verify the SHA-256 hash against <a
+              href="https://github.com/doguhanniltextra/Equilens/releases/latest">SHA256SUMS</a> before clicking
+            <strong>More info → Run anyway</strong>.</li>
         </ol>
         If <code>127.0.0.1:8080</code> is already in use, pass <code>--addr 127.0.0.1:8081</code>.
         Looking for <code>arm64</code>, macOS, or older versions? See
@@ -159,4 +171,5 @@ Unblock-File -Path ".\equilens.exe"
     </div>
   </footer>
 </body>
+
 </html>
