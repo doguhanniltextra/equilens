@@ -19,15 +19,17 @@ type ConcentrationPosition struct {
 	Weight float64 `json:"weight"`
 }
 
-// ConcentrationResult reports simple single-name and top-3 concentration metrics.
+// ConcentrationResult reports simple single-name, top-3, and HHI concentration metrics.
 type ConcentrationResult struct {
-	PositionCount   int      `json:"position_count"`
-	TopTicker       string   `json:"top_ticker"`
-	MaxWeight       float64  `json:"max_weight"`
-	Top3Weight      float64  `json:"top3_weight"`
-	Impact20PctDrop float64  `json:"impact_20pct_drop"` // Portfolio loss if top holding drops 20%
-	Status          string   `json:"status"`            // "ok", "warn", or "critical"
-	Warnings        []string `json:"warnings,omitempty"`
+	PositionCount      int      `json:"position_count"`
+	TopTicker          string   `json:"top_ticker"`
+	MaxWeight          float64  `json:"max_weight"`
+	Top3Weight         float64  `json:"top3_weight"`
+	HHI                float64  `json:"hhi"`                 // Herfindahl-Hirschman Index: sum of squared normalized weights
+	EffectivePositions float64  `json:"effective_positions"` // 1 / HHI
+	Impact20PctDrop    float64  `json:"impact_20pct_drop"`   // Portfolio loss if top holding drops 20%
+	Status             string   `json:"status"`              // "ok", "warn", or "critical"
+	Warnings           []string `json:"warnings,omitempty"`
 }
 
 // AnalyzeConcentration checks whether a portfolio is overly concentrated in a
@@ -60,6 +62,15 @@ func AnalyzeConcentration(positions []ConcentrationPosition) (ConcentrationResul
 	})
 
 	maxW := cleaned[0].Weight / sum
+	hhi := 0.0
+	for _, p := range cleaned {
+		w := p.Weight / sum
+		hhi += w * w
+	}
+	effPositions := 0.0
+	if hhi > 0 {
+		effPositions = 1.0 / hhi
+	}
 	top3 := 0.0
 	limit := 3
 	if len(cleaned) < limit {
@@ -87,12 +98,14 @@ func AnalyzeConcentration(positions []ConcentrationPosition) (ConcentrationResul
 	}
 
 	return ConcentrationResult{
-		PositionCount:   len(cleaned),
-		TopTicker:       cleaned[0].Ticker,
-		MaxWeight:       maxW,
-		Top3Weight:      top3,
-		Impact20PctDrop: maxW * 0.20,
-		Status:          status,
-		Warnings:        warnings,
+		PositionCount:      len(cleaned),
+		TopTicker:          cleaned[0].Ticker,
+		MaxWeight:          maxW,
+		Top3Weight:         top3,
+		HHI:                hhi,
+		EffectivePositions: effPositions,
+		Impact20PctDrop:    maxW * 0.20,
+		Status:             status,
+		Warnings:           warnings,
 	}, nil
 }

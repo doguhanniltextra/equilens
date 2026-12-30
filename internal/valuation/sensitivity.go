@@ -82,7 +82,7 @@ func CalculateSensitivityGrid(ctx context.Context, in DCFInputs, grid config.Sen
 			return SensitivityCell{}, ctx.Err()
 		default:
 		}
-		result, e := CalculateDCF(scenario)
+		result, e := calculateDCF(scenario, false)
 		if e != nil {
 			cell.Status = "error"
 			cell.Error = e.Error()
@@ -134,7 +134,7 @@ func CalculateTornado(ctx context.Context, in DCFInputs, assumptions []string, f
 		}
 		seen[name] = true
 	}
-	baseResult, err := CalculateDCF(in)
+	baseResult, err := calculateDCF(in, false)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -156,7 +156,7 @@ func CalculateTornado(ctx context.Context, in DCFInputs, assumptions []string, f
 		lowInput := cloneDCFInputs(in)
 		if e = setAssumption(&lowInput, name, item.LowAssumption); e == nil {
 			var r DCFResult
-			r, e = CalculateDCF(lowInput)
+			r, e = calculateDCF(lowInput, false)
 			if e == nil {
 				x := r.Valuation.PerShare
 				item.LowPerShare = &x
@@ -168,7 +168,7 @@ func CalculateTornado(ctx context.Context, in DCFInputs, assumptions []string, f
 		highInput := cloneDCFInputs(in)
 		if e = setAssumption(&highInput, name, item.HighAssumption); e == nil {
 			var r DCFResult
-			r, e = CalculateDCF(highInput)
+			r, e = calculateDCF(highInput, false)
 			if e == nil {
 				x := r.Valuation.PerShare
 				item.HighPerShare = &x

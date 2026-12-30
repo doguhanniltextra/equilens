@@ -203,11 +203,6 @@ func RollingVaRBacktest(returns ReturnSeries, estimationWindow int, confidenceLe
 
 // HistoricalVaREstimator adapts HistoricalVaRES for 1-day rolling backtests.
 func HistoricalVaREstimator(history []float64, confidence float64) (float64, error) {
-	pts := make([]ReturnPoint, len(history))
-	for i, r := range history {
-		// Synthetic monotonic date placeholder; only empirical values are used.
-		pts[i] = ReturnPoint{Value: r}
-	}
 	points, err := empiricalVaRES(history, []float64{confidence}, 0)
 	if err != nil {
 		return 0, err
@@ -218,6 +213,36 @@ func HistoricalVaREstimator(history []float64, confidence float64) (float64, err
 // ParametricNormalVaREstimator adapts ParametricNormalVaRES for 1-day rolling backtests.
 func ParametricNormalVaREstimator(history []float64, confidence float64) (float64, error) {
 	res, err := ParametricNormalVaRES(history, []float64{confidence}, 1, 0)
+	if err != nil {
+		return 0, err
+	}
+	return res.Points[0].VaR, nil
+}
+
+// EWMAVaREstimator computes a zero-mean RiskMetrics EWMA 1-day normal VaR
+// forecast using DefaultEWMAOptions and the standard normal quantile.
+func EWMAVaREstimator(history []float64, confidence float64) (float64, error) {
+	if !isFinite(confidence) || confidence <= 0 || confidence >= 1 {
+		return 0, fmt.Errorf("%w: confidence must be in (0, 1)", ErrInvalidInput)
+	}
+	ewma, err := EWMAVolatility(history, DefaultEWMAOptions())
+	if err != nil {
+		return 0, err
+	}
+	norm, err := dist.NewNormal(0, 1)
+	if err != nil {
+		return 0, err
+	}
+	zAlpha, err := norm.InvCDF(1.0 - confidence)
+	if err != nil {
+		return 0, err
+	}
+	return -zAlpha * ewma.FinalDailyVol, nil
+}
+
+// CornishFisherVaREstimator adapts CornishFisherVaRES for 1-day rolling backtests.
+func CornishFisherVaREstimator(history []float64, confidence float64) (float64, error) {
+	res, err := CornishFisherVaRES(history, []float64{confidence}, 1, 0)
 	if err != nil {
 		return 0, err
 	}

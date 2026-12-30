@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/equilens/equilens/internal/config"
 	"github.com/equilens/equilens/internal/fin"
 )
 
@@ -155,4 +156,141 @@ func BuildFootballField(methods []FootballFieldRange, market *MarketQuote) (Foot
 		out.Methods[i] = method
 	}
 	return out, nil
+}
+
+// RangeFromDCF adapts a DCFResult into a FootballFieldRange. When an alternative
+// terminal value method is present, low/base/high span the primary and alternative
+// per-share estimates; otherwise a point estimate is returned.
+func RangeFromDCF(method string, result DCFResult, valuationDate fin.Date, provenance string) FootballFieldRange {
+	v := result.Valuation
+	out := FootballFieldRange{
+		Method:         strings.TrimSpace(method),
+		Status:         "available",
+		Currency:       v.Currency,
+		InflationBasis: v.InflationBasis,
+		ValuationDate:  valuationDate,
+		Provenance:     provenance,
+		Warnings:       append([]fin.Warning(nil), v.Warnings...),
+	}
+	if v.Assumptions != nil {
+		assumptions := make(map[string]any, len(v.Assumptions))
+		for k, val := range v.Assumptions {
+			assumptions[k] = val
+		}
+		out.Assumptions = assumptions
+	}
+	if !finite(v.PerShare) {
+		out.Status = "error"
+		return out
+	}
+	base := v.PerShare
+	low, high := base, base
+	meaning := "point estimate"
+	if result.Alternative != nil && finite(result.Alternative.Result.PerShare) {
+		alt := result.Alternative.Result.PerShare
+		if alt < low {
+			low = alt
+		}
+		if alt > high {
+			high = alt
+		}
+		meaning = "primary and alternative terminal value methods"
+	}
+	out.Low = &low
+	out.Base = &base
+	out.High = &high
+	out.RangeMeaning = meaning
+	return out
+}
+
+// RangeFromMonteCarlo adapts a MonteCarloResult into a FootballFieldRange using
+// its P25/P50/P75 summary percentiles.
+func RangeFromMonteCarlo(method string, result MonteCarloResult, currency fin.Currency, basis fin.InflationBasis, valuationDate fin.Date, provenance string) FootballFieldRange {
+	out := FootballFieldRange{
+		Method:         strings.TrimSpace(method),
+		Status:         "unavailable",
+		Currency:       currency,
+		InflationBasis: basis,
+		ValuationDate:  valuationDate,
+		Provenance:     provenance,
+	}
+	s := result.Summary
+	if s.Count == 0 {
+		return out
+	}
+	if !finite(s.P25) || !finite(s.P50) || !finite(s.P75) || s.P25 > s.P50 || s.P50 > s.P75 {
+		out.Status = "error"
+		return out
+	}
+	p25, p50, p75 := s.P25, s.P50, s.P75
+	out.Status = "available"
+	out.Low = &p25
+	out.Base = &p50
+	out.High = &p75
+	out.RangeMeaning = "Monte Carlo P25/P50/P75 range"
+	return out
+}
+
+// RangeFromRelative adapts a single multiple from a RelativeResult into a
+// FootballFieldRange using its P25/P50/P75 implied per-share values.
+func RangeFromRelative(method string, result RelativeResult, multiple config.MultipleType, valuationDate fin.Date, provenance string) FootballFieldRange {
+	out := FootballFieldRange{
+		Method:         strings.TrimSpace(method),
+		Status:         "unavailable",
+		Currency:       result.Currency,
+		InflationBasis: result.InflationBasis,
+		ValuationDate:  valuationDate,
+		Provenance:     provenance,
+		Warnings:       append([]fin.Warning(nil), result.Warnings...),
+	}
+	for _, r := range result.Results {
+		if r.Type != multiple {
+			continue
+		}
+		if r.Status != "ok" || r.P25 == nil || r.P50 == nil || r.P75 == nil {
+			return out
+		}
+		p25, p50, p75 := *r.P25, *r.P50, *r.P75
+		if !finite(p25) || !finite(p50) || !finite(p75) || p25 > p50 || p50 > p75 {
+			out.Status = "error"
+			return out
+		}
+		out.Status = "available"
+		out.Low = &p25
+		out.Base = &p50
+		out.High = &p75
+		out.RangeMeaning = fmt.Sprintf("peer %s P25/P50/P75 implied per-share range", multiple)
+		return out
+	}
+	return out
+}
+
+// RangeFromDDM adapts a DDM ValuationResult into a point-estimate FootballFieldRange.
+func RangeFromDDM(method string, result ValuationResult, valuationDate fin.Date, provenance string) FootballFieldRange {
+	out := FootballFieldRange{
+		Method:         strings.TrimSpace(method),
+		Status:         "available",
+		Currency:       result.Currency,
+		InflationBasis: result.InflationBasis,
+		ValuationDate:  valuationDate,
+		Provenance:     provenance,
+		Warnings:       append([]fin.Warning(nil), result.Warnings...),
+	}
+	if result.Assumptions != nil {
+		assumptions := make(map[string]any, len(result.Assumptions))
+		for k, val := range result.Assumptions {
+			assumptions[k] = val
+		}
+		out.Assumptions = assumptions
+	}
+	if !finite(result.PerShare) {
+		out.Status = "error"
+		return out
+	}
+	low, base, high := result.PerShare, result.PerShare, result.PerShare
+	out.Low = &low
+	out.Base = &base
+	out.High = &high
+	out.RangeMeaning = "point estimate"
+	return out
 }

@@ -13,14 +13,16 @@ const MaxDividendIncomeYears = 30
 // DividendIncomeInputs supplies inputs for a dividend yield and multi-year
 // passive income projection. Rates are annual decimal fractions (0.05 = 5%).
 type DividendIncomeInputs struct {
-	Currency         fin.Currency `json:"currency"`
-	Shares           float64      `json:"shares"`
-	CurrentPrice     float64      `json:"current_price"`
-	DividendPerShare float64      `json:"dividend_per_share"`
-	GrowthRate       float64      `json:"growth_rate"`
-	TaxRate          float64      `json:"tax_rate,omitempty"`
-	Years            int          `json:"years,omitempty"`
-	RequiredReturn   *float64     `json:"required_return,omitempty"`
+	Currency          fin.Currency `json:"currency"`
+	Shares            float64      `json:"shares"`
+	CurrentPrice      float64      `json:"current_price"`
+	DividendPerShare  float64      `json:"dividend_per_share"`
+	GrowthRate        float64      `json:"growth_rate"`
+	TaxRate           float64      `json:"tax_rate,omitempty"`
+	Years             int          `json:"years,omitempty"`
+	RequiredReturn    *float64     `json:"required_return,omitempty"`
+	ReinvestDividends bool         `json:"reinvest_dividends,omitempty"`
+	NetIncomePerShare *float64     `json:"net_income_per_share,omitempty"`
 }
 
 // DividendIncomeYear holds one projected annual dividend payout.
@@ -31,6 +33,7 @@ type DividendIncomeYear struct {
 	NetIncome        float64 `json:"net_income"`
 	CumulativeGross  float64 `json:"cumulative_gross"`
 	CumulativeNet    float64 `json:"cumulative_net"`
+	YieldOnCost      float64 `json:"yield_on_cost"`
 }
 
 // DividendIncomeResult contains yield, totals, annual schedule, and an optional
@@ -47,6 +50,7 @@ type DividendIncomeResult struct {
 	Schedule           []DividendIncomeYear `json:"schedule"`
 	DDMPerShare        *float64             `json:"ddm_per_share,omitempty"`
 	DDMUnavailableHint string               `json:"ddm_unavailable_reason,omitempty"`
+	Warnings           []fin.Warning        `json:"warnings,omitempty"`
 }
 
 // CalculateDividendIncome computes current dividend yield, a year-by-year
@@ -92,17 +96,24 @@ func CalculateDividendIncome(in DividendIncomeInputs) (DividendIncomeResult, err
 		return DividendIncomeResult{}, invalidDCF(fmt.Sprintf("years must be between 1 and %d", MaxDividendIncomeYears))
 	}
 
+	if in.NetIncomePerShare != nil && !finite(*in.NetIncomePerShare) {
+		return DividendIncomeResult{}, invalidDCF("net income per share must be finite")
+	}
+
+	investmentValue := in.Shares * in.CurrentPrice
 	yield := in.DividendPerShare / in.CurrentPrice
 	netYield := yield * (1 - in.TaxRate)
 	schedule := make([]DividendIncomeYear, years)
 	cumGross, cumNet := 0.0, 0.0
+	activeShares := in.Shares
 	for i := 0; i < years; i++ {
 		dps := in.DividendPerShare * math.Pow(1+in.GrowthRate, float64(i))
-		gross := dps * in.Shares
+		gross := dps * activeShares
 		net := gross * (1 - in.TaxRate)
 		cumGross += gross
 		cumNet += net
-		if !finite(dps) || !finite(gross) || !finite(net) || !finite(cumGross) || !finite(cumNet) {
+		yoc := gross / investmentValue
+		if !finite(dps) || !finite(gross) || !finite(net) || !finite(cumGross) || !finite(cumNet) || !finite(yoc) {
 			return DividendIncomeResult{}, invalidDCF("dividend projection produced a non-finite value")
 		}
 		schedule[i] = DividendIncomeYear{
@@ -112,6 +123,14 @@ func CalculateDividendIncome(in DividendIncomeInputs) (DividendIncomeResult, err
 			NetIncome:        net,
 			CumulativeGross:  cumGross,
 			CumulativeNet:    cumNet,
+			YieldOnCost:      yoc,
+		}
+		if in.ReinvestDividends && yield > 0 && dps > 0 {
+			// Reinvest net dividend at the current dividend yield (price_t = dps_t / yield).
+			activeShares += net * yield / dps
+			if !finite(activeShares) {
+				return DividendIncomeResult{}, invalidDCF("DRIP share projection produced a non-finite value")
+			}
 		}
 	}
 
@@ -119,12 +138,24 @@ func CalculateDividendIncome(in DividendIncomeInputs) (DividendIncomeResult, err
 		Currency:         in.Currency,
 		Shares:           in.Shares,
 		CurrentPrice:     in.CurrentPrice,
-		InvestmentValue:  in.Shares * in.CurrentPrice,
+		InvestmentValue:  investmentValue,
 		DividendYield:    yield,
 		NetDividendYield: netYield,
 		TotalGross:       cumGross,
 		TotalNet:         cumNet,
 		Schedule:         schedule,
+	}
+
+	if in.NetIncomePerShare != nil {
+		ni := *in.NetIncomePerShare
+		switch {
+		case ni < 0 && in.DividendPerShare > 0:
+			out.Warnings = append(out.Warnings, warning("dividend_negative_earnings", "Dividend is paid despite negative net income per share"))
+		case in.DividendPerShare == 0 || (ni > 0 && in.DividendPerShare/ni < 0.01):
+			out.Warnings = append(out.Warnings, warning("dividend_low_payout", "Dividend payout is zero or below 1% of net income per share"))
+		case ni > 0 && in.DividendPerShare/ni > 1.0:
+			out.Warnings = append(out.Warnings, warning("dividend_high_payout", "Dividend payout exceeds 100% of net income per share"))
+		}
 	}
 
 	if in.RequiredReturn != nil {

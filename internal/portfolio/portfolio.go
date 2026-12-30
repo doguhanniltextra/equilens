@@ -349,6 +349,44 @@ func PortfolioVarianceAndVol(weights []float64, cov linalg.Matrix, tradingDays i
 	return v, dVol, dVol * math.Sqrt(float64(tradingDays)), nil
 }
 
+// DiversificationRatio computes the Choueifaty-Coignard diversification ratio:
+//
+//	DR = (sum_i |w_i| * sqrt(Sigma_ii)) / sqrt(w^T * Sigma * w)
+//
+// A fully correlated (or single-asset) portfolio has DR == 1; lower correlations
+// yield DR > 1. Reuses linalg.QuadraticForm and the diagonal of cov.
+func DiversificationRatio(weights []float64, cov linalg.Matrix) (float64, error) {
+	if len(weights) == 0 {
+		return 0, fmt.Errorf("%w: weights must be non-empty", ErrInvalidPortfolio)
+	}
+	portVar, err := linalg.QuadraticForm(weights, cov)
+	if err != nil {
+		return 0, err
+	}
+	if portVar < -1e-15 {
+		return 0, fmt.Errorf("%w: negative portfolio variance %g (covariance not PSD)", ErrInvalidPortfolio, portVar)
+	}
+	if portVar <= 0 {
+		return 0, fmt.Errorf("%w: portfolio variance is zero; diversification ratio is undefined", ErrInvalidPortfolio)
+	}
+
+	weightedVol := 0.0
+	for i, w := range weights {
+		d, err := cov.At(i, i)
+		if err != nil {
+			return 0, err
+		}
+		if d < -1e-15 {
+			return 0, fmt.Errorf("%w: negative variance %g at diagonal (%d,%d)", ErrInvalidPortfolio, d, i, i)
+		}
+		if d < 0 {
+			d = 0
+		}
+		weightedVol += math.Abs(w) * math.Sqrt(d)
+	}
+	return weightedVol / math.Sqrt(portVar), nil
+}
+
 // RiskInputs bundles deterministically ordered portfolio inputs for downstream
 // risk attribution, VaR/ES, and reporting modules.
 type RiskInputs struct {

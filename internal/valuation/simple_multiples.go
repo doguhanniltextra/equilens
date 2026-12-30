@@ -2,10 +2,10 @@ package valuation
 
 import (
 	"math"
-	"sort"
 	"strings"
 
 	"github.com/equilens/equilens/internal/fin"
+	"github.com/equilens/equilens/internal/mathx/stats"
 )
 
 // SimpleMultipleKind identifies the valuation multiple in the quick calculator.
@@ -15,6 +15,8 @@ const (
 	SimpleMultiplePE       SimpleMultipleKind = "pe"
 	SimpleMultiplePB       SimpleMultipleKind = "pb"
 	SimpleMultipleEVEBITDA SimpleMultipleKind = "ev_ebitda"
+	SimpleMultipleEVEBIT   SimpleMultipleKind = "ev_ebit"
+	SimpleMultipleEVSales  SimpleMultipleKind = "ev_sales"
 )
 
 // SimpleMultiplePeerInput represents one peer or sector-average multiple entry.
@@ -25,33 +27,39 @@ type SimpleMultiplePeerInput struct {
 }
 
 // SimpleMultiplesInputs supplies target per-share/statement metrics and peer
-// multiples for a quick P/E, P/B, and EV/EBITDA comparison.
+// multiples for a quick P/E, P/B, EV/EBITDA, EV/EBIT, and EV/Sales comparison.
 type SimpleMultiplesInputs struct {
-	Currency           fin.Currency              `json:"currency"`
-	Ticker             string                    `json:"ticker,omitempty"`
-	CurrentPrice       *float64                  `json:"current_price,omitempty"`
-	EPS                *float64                  `json:"eps,omitempty"`
-	BVPS               *float64                  `json:"bvps,omitempty"`
-	EBITDAPerShare     *float64                  `json:"ebitda_per_share,omitempty"`
-	NetDebtPerShare    float64                   `json:"net_debt_per_share,omitempty"`
-	PEPeers            []SimpleMultiplePeerInput `json:"pe_peers,omitempty"`
-	PBPeers            []SimpleMultiplePeerInput `json:"pb_peers,omitempty"`
-	EVEBITDAPeers      []SimpleMultiplePeerInput `json:"ev_ebitda_peers,omitempty"`
+	Currency        fin.Currency              `json:"currency"`
+	Ticker          string                    `json:"ticker,omitempty"`
+	CurrentPrice    *float64                  `json:"current_price,omitempty"`
+	EPS             *float64                  `json:"eps,omitempty"`
+	BVPS            *float64                  `json:"bvps,omitempty"`
+	EBITDAPerShare  *float64                  `json:"ebitda_per_share,omitempty"`
+	EBITPerShare    *float64                  `json:"ebit_per_share,omitempty"`
+	SalesPerShare   *float64                  `json:"sales_per_share,omitempty"`
+	NetDebtPerShare float64                   `json:"net_debt_per_share,omitempty"`
+	PEPeers         []SimpleMultiplePeerInput `json:"pe_peers,omitempty"`
+	PBPeers         []SimpleMultiplePeerInput `json:"pb_peers,omitempty"`
+	EVEBITDAPeers   []SimpleMultiplePeerInput `json:"ev_ebitda_peers,omitempty"`
+	EVEBITPeers     []SimpleMultiplePeerInput `json:"ev_ebit_peers,omitempty"`
+	EVSalesPeers    []SimpleMultiplePeerInput `json:"ev_sales_peers,omitempty"`
 }
 
 // SimpleMultipleRow is the comparison output for a single valuation multiple.
 type SimpleMultipleRow struct {
-	Type              SimpleMultipleKind `json:"type"`
-	Label             string             `json:"label"`
-	Status            string             `json:"status"` // "ok" or "not_applicable"
-	Reason            string             `json:"reason,omitempty"`
-	TargetMultiple    *float64           `json:"target_multiple,omitempty"`
-	PeerMedian        *float64           `json:"peer_median,omitempty"`
-	ImpliedPerShare   *float64           `json:"implied_per_share,omitempty"`
-	DiffPct           *float64           `json:"diff_pct,omitempty"` // (implied - price) / price
-	Assessment        string             `json:"assessment,omitempty"` // "cheaper", "fair", "expensive"
-	UsedPeerCount     int                `json:"used_peer_count"`
-	ExcludedPeers     []PeerExclusion    `json:"excluded_peers,omitempty"`
+	Type            SimpleMultipleKind `json:"type"`
+	Label           string             `json:"label"`
+	Status          string             `json:"status"` // "ok" or "not_applicable"
+	Reason          string             `json:"reason,omitempty"`
+	TargetMultiple  *float64           `json:"target_multiple,omitempty"`
+	PeerP25         *float64           `json:"peer_p25,omitempty"`
+	PeerMedian      *float64           `json:"peer_median,omitempty"`
+	PeerP75         *float64           `json:"peer_p75,omitempty"`
+	ImpliedPerShare *float64           `json:"implied_per_share,omitempty"`
+	DiffPct         *float64           `json:"diff_pct,omitempty"`   // (implied - price) / price
+	Assessment      string             `json:"assessment,omitempty"` // "cheaper", "fair", "expensive"
+	UsedPeerCount   int                `json:"used_peer_count"`
+	ExcludedPeers   []PeerExclusion    `json:"excluded_peers,omitempty"`
 }
 
 // SimpleMultiplesResult bundles the quick multiples comparison rows.
@@ -74,7 +82,7 @@ func CalculateSimpleMultiples(in SimpleMultiplesInputs) (SimpleMultiplesResult, 
 	if !finite(in.NetDebtPerShare) {
 		return SimpleMultiplesResult{}, invalidDCF("net debt per share must be finite")
 	}
-	rows := make([]SimpleMultipleRow, 0, 3)
+	rows := make([]SimpleMultipleRow, 0, 5)
 	if in.EPS != nil || len(in.PEPeers) > 0 {
 		rows = append(rows, evalSimpleMultiple(SimpleMultiplePE, "P/E (F/K)", in.Currency, in.CurrentPrice, in.EPS, 0, in.PEPeers, false))
 	}
@@ -84,8 +92,14 @@ func CalculateSimpleMultiples(in SimpleMultiplesInputs) (SimpleMultiplesResult, 
 	if in.EBITDAPerShare != nil || len(in.EVEBITDAPeers) > 0 {
 		rows = append(rows, evalSimpleMultiple(SimpleMultipleEVEBITDA, "EV/EBITDA (FD/FAVÖK)", in.Currency, in.CurrentPrice, in.EBITDAPerShare, in.NetDebtPerShare, in.EVEBITDAPeers, true))
 	}
+	if in.EBITPerShare != nil || len(in.EVEBITPeers) > 0 {
+		rows = append(rows, evalSimpleMultiple(SimpleMultipleEVEBIT, "EV/EBIT (FD/FAV)", in.Currency, in.CurrentPrice, in.EBITPerShare, in.NetDebtPerShare, in.EVEBITPeers, true))
+	}
+	if in.SalesPerShare != nil || len(in.EVSalesPeers) > 0 {
+		rows = append(rows, evalSimpleMultiple(SimpleMultipleEVSales, "EV/Sales (FD/Satış)", in.Currency, in.CurrentPrice, in.SalesPerShare, in.NetDebtPerShare, in.EVSalesPeers, true))
+	}
 	if len(rows) == 0 {
-		return SimpleMultiplesResult{}, invalidDCF("at least one multiple metric (eps, bvps, or ebitda_per_share) is required")
+		return SimpleMultiplesResult{}, invalidDCF("at least one multiple metric (eps, bvps, ebitda_per_share, ebit_per_share, or sales_per_share) is required")
 	}
 	return SimpleMultiplesResult{
 		Currency: in.Currency,
@@ -132,10 +146,20 @@ func evalSimpleMultiple(kind SimpleMultipleKind, label string, targetCurrency fi
 		return row
 	}
 
-	sort.Float64s(valid)
-	median := valid[len(valid)/2]
-	if len(valid)%2 == 0 {
-		median = (valid[len(valid)/2-1] + valid[len(valid)/2]) / 2
+	p25, err := stats.Percentile(valid, 25)
+	if err != nil {
+		row.Reason = err.Error()
+		return row
+	}
+	median, err := stats.Median(valid)
+	if err != nil {
+		row.Reason = err.Error()
+		return row
+	}
+	p75, err := stats.Percentile(valid, 75)
+	if err != nil {
+		row.Reason = err.Error()
+		return row
 	}
 	implied := median * *metric
 	if isEV {
@@ -148,7 +172,9 @@ func evalSimpleMultiple(kind SimpleMultipleKind, label string, targetCurrency fi
 
 	row.Status = "ok"
 	row.UsedPeerCount = len(valid)
+	row.PeerP25 = &p25
 	row.PeerMedian = &median
+	row.PeerP75 = &p75
 	row.ImpliedPerShare = &implied
 
 	if currentPrice != nil {

@@ -26,6 +26,7 @@ type HistoricalScenarioResult struct {
 	WeightBasis       string        `json:"weight_basis" yaml:"weight_basis"`
 	CumulativeReturn  float64       `json:"cumulative_return" yaml:"cumulative_return"`
 	WorstPeriodReturn float64       `json:"worst_period_return" yaml:"worst_period_return"`
+	MaxDrawdown       float64       `json:"max_drawdown" yaml:"max_drawdown"`
 	EstimatedLoss     float64       `json:"estimated_loss" yaml:"estimated_loss"`
 	LossMonetary      float64       `json:"loss_monetary,omitempty" yaml:"loss_monetary,omitempty"`
 	Note              string        `json:"note" yaml:"note"`
@@ -77,6 +78,7 @@ func RunHistoricalStress(scenarioName string, tickers []string, weights []float6
 	worst := math.Inf(1)
 	count := 0
 	var actualStart, actualEnd fin.Date
+	var portRetPts []ReturnPoint
 	for i, d := range dates {
 		if d < startDate || d > endDate {
 			continue
@@ -97,10 +99,16 @@ func RunHistoricalStress(scenarioName string, tickers []string, weights []float6
 			worst = pRet
 		}
 		cumEquity *= 1.0 + pRet
+		portRetPts = append(portRetPts, ReturnPoint{Date: d, Value: pRet})
 		count++
 	}
 	if count == 0 {
 		return HistoricalScenarioResult{}, fmt.Errorf("%w: no aligned return dates in [%s, %s]", ErrNoCommonDates, startDate, endDate)
+	}
+
+	maxDD := 0.0
+	if ddRes, ddErr := ComputeDrawdownFromReturns(ReturnSeries{Kind: ReturnSimple, Points: portRetPts}, 1.0, 1); ddErr == nil {
+		maxDD = ddRes.MaxDrawdown
 	}
 
 	cumRet := cumEquity - 1.0
@@ -113,6 +121,7 @@ func RunHistoricalStress(scenarioName string, tickers []string, weights []float6
 		WeightBasis:       "current_weights",
 		CumulativeReturn:  cumRet,
 		WorstPeriodReturn: worst,
+		MaxDrawdown:       maxDD,
 		EstimatedLoss:     loss,
 		LossMonetary:      loss * portfolioValue,
 		Note:              StressCaveat,
