@@ -52,28 +52,30 @@ type Options struct {
 	SkipRecovery      bool
 	EnableUI          bool
 	RateLimit         int
+	SoftwareVersion   string
 }
 
 // Server owns the HTTP server and its configured run/dataset store.
 type Server struct {
-	http          *http.Server
-	mu            sync.RWMutex
-	jobs          sync.WaitGroup
-	store         store.Store
-	ownsStore     bool
-	cancels       map[string]context.CancelFunc
-	keys          map[string]config.APIKeyConfig
-	authenticator auth.Authenticator
-	auditSink     audit.Sink
-	strictAudit   bool
-	limit         int
-	clients       map[string]bucket
-	semaphore     chan struct{}
-	metrics       metricSet
-	enableUI      bool
-	uiOIDC        *config.OIDCConfig
-	uiAuthMode    config.AuthMode
-	draining      atomic.Bool
+	http            *http.Server
+	mu              sync.RWMutex
+	jobs            sync.WaitGroup
+	store           store.Store
+	ownsStore       bool
+	cancels         map[string]context.CancelFunc
+	keys            map[string]config.APIKeyConfig
+	authenticator   auth.Authenticator
+	auditSink       audit.Sink
+	strictAudit     bool
+	limit           int
+	clients         map[string]bucket
+	semaphore       chan struct{}
+	metrics         metricSet
+	enableUI        bool
+	uiOIDC          *config.OIDCConfig
+	uiAuthMode      config.AuthMode
+	softwareVersion string
+	draining        atomic.Bool
 }
 
 type bucket struct {
@@ -133,6 +135,10 @@ func New(opts Options) (*Server, error) {
 	if opts.RateLimit <= 0 {
 		opts.RateLimit = 60
 	}
+	softwareVersion := strings.TrimSpace(opts.SoftwareVersion)
+	if softwareVersion == "" {
+		softwareVersion = "dev"
+	}
 	st := opts.Store
 	ownsStore := false
 	if st == nil {
@@ -172,7 +178,7 @@ func New(opts Options) (*Server, error) {
 	if workers < 4 {
 		workers = 4
 	}
-	s := &Server{store: st, ownsStore: ownsStore, cancels: make(map[string]context.CancelFunc), limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator}
+	s := &Server{store: st, ownsStore: ownsStore, cancels: make(map[string]context.CancelFunc), limit: opts.RateLimit, clients: make(map[string]bucket), semaphore: make(chan struct{}, workers), enableUI: opts.EnableUI || opts.Config.ServeUI, keys: make(map[string]config.APIKeyConfig), authenticator: authenticator, softwareVersion: softwareVersion}
 	if opts.Config.Auth.Mode == config.AuthModeOIDC {
 		s.uiOIDC = opts.Config.Auth.OIDC
 	}
@@ -189,21 +195,31 @@ func New(opts Options) (*Server, error) {
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("POST /v1/valuations", s.valuation)
 	mux.HandleFunc("POST /v1/valuations/sensitivity", s.valuationSensitivity)
+	mux.HandleFunc("POST /v1/valuations/tornado", s.valuationTornado)
+	mux.HandleFunc("POST /v1/valuations/scenarios", s.valuationScenarios)
+	mux.HandleFunc("POST /v1/valuations/ddm", s.valuationDDM)
+	mux.HandleFunc("POST /v1/valuations/monte-carlo", s.valuationMonteCarlo)
+	mux.HandleFunc("POST /v1/valuations/football-field", s.valuationFootballField)
 	mux.HandleFunc("POST /v1/valuations/multiples", s.simpleMultiples)
 	mux.HandleFunc("POST /v1/valuations/dividend-income", s.dividendIncome)
 	mux.HandleFunc("POST /v1/portfolio/pnl", s.portfolioPnL)
 	mux.HandleFunc("POST /v1/portfolio/concentration", s.portfolioConcentration)
+	mux.HandleFunc("POST /v1/portfolio/rebalance", s.portfolioRebalance)
 	mux.HandleFunc("POST /v1/tools/real-return", s.realReturn)
 	mux.HandleFunc("POST /v1/tools/compound-interest", s.compoundInterest)
+	mux.HandleFunc("POST /v1/data/validate", s.validateData)
 	mux.HandleFunc("POST /v1/imports", s.importData)
 	mux.HandleFunc("GET /v1/imports", s.listImports)
+	mux.HandleFunc("GET /v1/imports/{id}/validate", s.validateImport)
 	mux.HandleFunc("DELETE /v1/imports/{id}", s.deleteImport)
 	mux.HandleFunc("GET /v1/me", s.me)
 	mux.HandleFunc("POST /v1/risk/var", s.varRisk)
 	mux.HandleFunc("POST /v1/risk/dashboard", s.riskDashboard)
 	mux.HandleFunc("POST /v1/risk/backtest", s.backtest)
 	mux.HandleFunc("POST /v1/risk/stress", s.stress)
+	mux.HandleFunc("POST /v1/risk/attribution", s.riskAttribution)
 	mux.HandleFunc("GET /v1/runs", s.listRuns)
+	mux.HandleFunc("GET /v1/runs/compare", s.compareRuns)
 	mux.HandleFunc("GET /v1/runs/{id}", s.getRun)
 	mux.HandleFunc("GET /v1/runs/{id}/report", s.getRunReport)
 	mux.HandleFunc("DELETE /v1/runs/{id}", s.deleteRun)
@@ -341,7 +357,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			digest := sha256.Sum256(rec.body.Bytes())
 			traceHash = hex.EncodeToString(digest[:])
 		}
-		event := audit.Event{Timestamp: time.Now().UTC(), RequestID: id, Subject: p.Subject, OrgID: p.OrgID, Role: string(p.Role), AuthMethod: p.AuthMethod, Action: r.Method + " " + routeTemplate(r), Outcome: outcome, StatusCode: rec.status, DurationMS: time.Since(started).Milliseconds(), ConfigHash: cfgHash, TraceDigest: traceHash, Workers: cap(s.semaphore), SoftwareVersion: "dev"}
+		event := audit.Event{Timestamp: time.Now().UTC(), RequestID: id, Subject: p.Subject, OrgID: p.OrgID, Role: string(p.Role), AuthMethod: p.AuthMethod, Action: r.Method + " " + routeTemplate(r), Outcome: outcome, StatusCode: rec.status, DurationMS: time.Since(started).Milliseconds(), ConfigHash: cfgHash, TraceDigest: traceHash, Workers: cap(s.semaphore), SoftwareVersion: s.softwareVersion}
 		if err := s.auditSink.Write(event); err != nil {
 			slog.Error("audit event write failed", "request_id", id, "error", err)
 			if s.strictAudit {
@@ -399,15 +415,21 @@ func errorCapture(r *http.Request, id string) *responseCapture {
 }
 func routeTemplate(r *http.Request) string {
 	if strings.HasPrefix(r.URL.Path, "/v1/runs/") {
-		if strings.HasSuffix(r.URL.Path, "/report") {
-			return r.Method + " /v1/runs/{id}/report"
+		if r.URL.Path == "/v1/runs/compare" {
+			return "/v1/runs/compare"
 		}
-		return r.Method + " /v1/runs/{id}"
+		if strings.HasSuffix(r.URL.Path, "/report") {
+			return "/v1/runs/{id}/report"
+		}
+		return "/v1/runs/{id}"
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/imports/") {
-		return r.Method + " /v1/imports/{id}"
+		if strings.HasSuffix(r.URL.Path, "/validate") {
+			return "/v1/imports/{id}/validate"
+		}
+		return "/v1/imports/{id}"
 	}
-	return r.Method + " " + r.URL.Path
+	return r.URL.Path
 }
 
 func authorized(role string, scopes []string, method, path string) bool {
@@ -434,12 +456,15 @@ func roleAuthorized(role, method, path string) bool {
 		return method == http.MethodDelete && (role == "analyst" || role == "pm" || role == "admin")
 	}
 	if strings.HasPrefix(path, "/v1/imports/") {
+		if strings.HasSuffix(path, "/validate") && method == http.MethodGet {
+			return role == "analyst" || role == "pm" || role == "auditor" || role == "admin"
+		}
 		return method == http.MethodDelete && (role == "analyst" || role == "pm" || role == "admin")
 	}
 	if path == "/v1/imports" {
 		return (method == http.MethodGet || method == http.MethodPost) && (role == "analyst" || role == "pm" || role == "admin")
 	}
-	if path == "/v1/valuations" || path == "/v1/valuations/sensitivity" || path == "/v1/valuations/multiples" || path == "/v1/valuations/dividend-income" || path == "/v1/portfolio/pnl" || path == "/v1/portfolio/concentration" || path == "/v1/tools/real-return" || path == "/v1/tools/compound-interest" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" {
+	if path == "/v1/valuations" || path == "/v1/valuations/sensitivity" || path == "/v1/valuations/tornado" || path == "/v1/valuations/scenarios" || path == "/v1/valuations/ddm" || path == "/v1/valuations/monte-carlo" || path == "/v1/valuations/football-field" || path == "/v1/valuations/multiples" || path == "/v1/valuations/dividend-income" || path == "/v1/portfolio/pnl" || path == "/v1/portfolio/concentration" || path == "/v1/portfolio/rebalance" || path == "/v1/tools/real-return" || path == "/v1/tools/compound-interest" || path == "/v1/data/validate" || path == "/v1/risk/var" || path == "/v1/risk/dashboard" || path == "/v1/risk/backtest" || path == "/v1/risk/stress" || path == "/v1/risk/attribution" {
 		return method == http.MethodPost && (role == "analyst" || role == "pm" || role == "admin")
 	}
 	return false
@@ -588,16 +613,19 @@ func (s *Server) valuation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"report": makeDCFReport(req, result, ""), "result": result})
+	writeJSON(w, http.StatusOK, map[string]any{"report": makeDCFReport(req, result, "", s.softwareVersion), "result": result})
 }
 
-func makeDCFReport(req valuationRequest, result valuation.DCFResult, runID string) *report.Report {
+func makeDCFReport(req valuationRequest, result valuation.DCFResult, runID, version string) *report.Report {
+	if strings.TrimSpace(version) == "" {
+		version = "dev"
+	}
 	encoded, _ := json.Marshal(struct {
 		Ticker string              `json:"ticker"`
 		Inputs valuation.DCFInputs `json:"inputs"`
 	}{req.Ticker, req.Inputs})
 	hash := sha256.Sum256(encoded)
-	meta := report.Metadata{Title: "DCF Valuation — " + req.Ticker, RunID: runID, Ticker: req.Ticker, GeneratedAt: time.Now().UTC(), SoftwareVersion: "dev", ConfigHash: hex.EncodeToString(hash[:]), Workers: runtime.GOMAXPROCS(0), BaseCurrency: result.Valuation.Currency}
+	meta := report.Metadata{Title: "DCF Valuation — " + req.Ticker, RunID: runID, Ticker: req.Ticker, GeneratedAt: time.Now().UTC(), SoftwareVersion: version, ConfigHash: hex.EncodeToString(hash[:]), Workers: runtime.GOMAXPROCS(0), BaseCurrency: result.Valuation.Currency}
 	r := report.NewReport(meta)
 	r.Trace = append([]fin.TraceStep(nil), result.Valuation.Trace...)
 	r.Warnings = append(r.Warnings, result.Valuation.Warnings...)
@@ -681,6 +709,7 @@ type varRequest struct {
 }
 
 type backtestRequest struct {
+	DatasetID        string    `json:"dataset_id,omitempty"`
 	Returns          []float64 `json:"returns"`
 	Dates            []string  `json:"dates"`
 	EstimationWindow int       `json:"estimation_window"`
@@ -810,6 +839,31 @@ func (s *Server) backtest(w http.ResponseWriter, r *http.Request) {
 	var req backtestRequest
 	if !decodeRequest(w, r, &req) {
 		return
+	}
+	if req.DatasetID != "" {
+		ident, _ := r.Context().Value(identityKey{}).(identity)
+		ds, err := s.store.GetDataset(r.Context(), req.DatasetID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
+				return
+			}
+			writeError(w, r, http.StatusServiceUnavailable, "ERR_STORAGE_UNAVAILABLE", "dataset store is unavailable", true)
+			return
+		}
+		if ds.OrgID != ident.org || ds.OwnerID != ident.owner || ds.Kind != "prices" {
+			writeError(w, r, http.StatusNotFound, "ERR_DATASET_NOT_FOUND", "price dataset not found for this user", false)
+			return
+		}
+		series, err := risk.ComputeReturns(ds.Prices, risk.ReturnSimple)
+		if err != nil {
+			writeError(w, r, http.StatusUnprocessableEntity, "ERR_DOMAIN_RULE", err.Error(), false)
+			return
+		}
+		req.Returns, req.Dates = series.Values(), make([]string, len(series.Points))
+		for i, p := range series.Points {
+			req.Dates[i] = string(p.Date)
+		}
 	}
 	if !s.acquire(w, r) {
 		return
@@ -982,7 +1036,7 @@ func (s *Server) varRisk(w http.ResponseWriter, r *http.Request) {
 	case "cornish_fisher":
 		result, err = risk.CornishFisherVaRES(req.Returns, req.Confidence, req.HorizonDays, req.PortfolioValue)
 	default:
-		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "method must be historical, parametric, or cornish_fisher", false)
+		writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "method must be historical, parametric, cornish_fisher, or monte_carlo", false)
 		return
 	}
 	if err != nil {
@@ -1041,7 +1095,7 @@ func (s *Server) enqueue(parent context.Context, req valuationRequest) (store.Ru
 		} else {
 			cur.Status = store.StatusSucceeded
 			cur.Result = &result
-			cur.Report = makeDCFReport(req, result, cur.ID)
+			cur.Report = makeDCFReport(req, result, cur.ID, s.softwareVersion)
 		}
 		if err := s.store.UpdateRun(context.Background(), cur); err != nil {
 			slog.Error("failed to persist completed run", "run_id", id, "error", err)
@@ -1088,6 +1142,17 @@ func (s *Server) valuationSensitivity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
+	tickerFilter := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("ticker")))
+	statusFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeError(w, r, http.StatusBadRequest, "ERR_VALIDATION", "limit must be a positive integer", false)
+			return
+		}
+		limit = n
+	}
 	ident, _ := r.Context().Value(identityKey{}).(identity)
 	ownerFilter := ident.owner
 	if ident.role == "auditor" || ident.role == "admin" {
@@ -1100,6 +1165,14 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
+		if statusFilter != "" && strings.ToLower(rec.Status) != statusFilter {
+			continue
+		}
+		if tickerFilter != "" {
+			if rec.Report == nil || strings.ToUpper(strings.TrimSpace(rec.Report.Metadata.Ticker)) != tickerFilter {
+				continue
+			}
+		}
 		item := map[string]any{
 			"run_id":     rec.ID,
 			"status":     rec.Status,
@@ -1119,6 +1192,9 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 			item["error"] = rec.Error
 		}
 		items = append(items, item)
+		if limit > 0 && len(items) >= limit {
+			break
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": items})
 }

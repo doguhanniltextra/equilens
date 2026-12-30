@@ -46,8 +46,11 @@ paths:
     get:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
       summary: List uploaded dataset metadata owned by the caller
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
       responses:
         '200': { description: Dataset metadata catalog }
+        '400': { description: Invalid limit parameter }
         '401': { description: Authentication required }
         '403': { description: Insufficient role or scope }
         '503': { description: Storage unavailable }
@@ -73,6 +76,26 @@ paths:
         '413': { description: File exceeds 20 MB limit }
         '422': { description: Invalid dataset or XLSX workbook }
         '503': { description: Catalog full or storage unavailable }
+  /v1/data/validate:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Validate inline price or fundamentals data without persisting it
+      responses:
+        '200': { description: Structured validation issues and warnings }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+  /v1/imports/{id}/validate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Run data quality validation checks against a stored dataset
+      responses:
+        '200': { description: Structured validation issues and warnings }
+        '401': { description: Authentication required }
+        '403': { description: Dataset outside caller scope }
+        '404': { description: Dataset missing or belongs to another tenant }
   /v1/imports/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -131,6 +154,56 @@ paths:
         '401': { description: Authentication required }
         '403': { description: Insufficient role or scope }
         '422': { description: Domain rule failed }
+  /v1/valuations/tornado:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Compute one-way DCF tornado sensitivity ranked by per-share impact
+      responses:
+        '200': { description: Base per-share value and ranked tornado items }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
+  /v1/valuations/scenarios:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Evaluate probability-weighted DCF scenarios
+      responses:
+        '200': { description: Scenario analysis result }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
+  /v1/valuations/ddm:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Run Gordon, two-stage, H-model DDM, or residual income valuation
+      responses:
+        '200': { description: Valuation result }
+        '400': { description: Invalid request or unknown model }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
+  /v1/valuations/monte-carlo:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Run deterministic Monte Carlo DCF simulation
+      responses:
+        '200': { description: Monte Carlo summary and percentiles }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
+  /v1/valuations/football-field:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Assemble a valuation football-field comparison across model intervals
+      responses:
+        '200': { description: Football field intervals and market comparison }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
   /v1/valuations/multiples:
     post:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
@@ -161,6 +234,16 @@ paths:
         '401': { description: Authentication required }
         '403': { description: Insufficient role or scope }
         '422': { description: Domain rule failed or mixed currencies }
+  /v1/portfolio/rebalance:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Simulate drifting portfolio weights with scheduled rebalancing and transaction costs
+      responses:
+        '200': { description: Rebalance simulation result }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
   /v1/portfolio/concentration:
     post:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
@@ -220,18 +303,29 @@ paths:
         '400': { description: Invalid request }
         '401': { description: Authentication required }
         '422': { description: Calculation rejected by risk domain }
+  /v1/risk/attribution:
+    post:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Decompose portfolio volatility, parametric VaR, and/or parametric ES into marginal and component contributions
+      responses:
+        '200': { description: Risk attribution result }
+        '400': { description: Invalid request }
+        '401': { description: Authentication required }
+        '403': { description: Insufficient role or scope }
+        '422': { description: Domain rule failed }
   /v1/risk/backtest:
     post:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: []}]
-      summary: Rolling out-of-sample VaR backtest
+      summary: Rolling out-of-sample VaR backtest (inline returns/dates or dataset_id)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [returns, dates, estimation_window, confidence_level]
+              required: [estimation_window, confidence_level]
               properties:
+                dataset_id: { type: string }
                 returns: { type: array, items: { type: number } }
                 dates: { type: array, items: { type: string, format: date } }
                 estimation_window: { type: integer, minimum: 2 }
@@ -275,11 +369,28 @@ paths:
     get:
       security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
       summary: List persisted valuation run summaries scoped to caller tenant and role/owner
+      parameters:
+        - { name: ticker, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1 } }
       responses:
         '200': { description: Run summary list }
+        '400': { description: Invalid limit parameter }
         '401': { description: Authentication required }
         '403': { description: Insufficient role or scope }
         '503': { description: Storage unavailable }
+  /v1/runs/compare:
+    get:
+      security: [{ ApiKeyAuth: [] }, { BearerAuth: [] }]
+      summary: Compare assumptions, per-share value, discount rate, and hashes across 2-10 persisted runs
+      parameters:
+        - { name: ids, in: query, required: true, schema: { type: string }, description: "Comma-separated run IDs" }
+      responses:
+        '200': { description: Side-by-side comparison and deltas }
+        '400': { description: Invalid ids parameter }
+        '401': { description: Authentication required }
+        '403': { description: One or more runs outside caller scope }
+        '404': { description: One or more runs not found }
   /v1/runs/{id}/report:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
