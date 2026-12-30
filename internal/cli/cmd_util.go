@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -20,6 +22,7 @@ import (
 	"github.com/equilens/equilens/internal/config"
 	"github.com/equilens/equilens/internal/data/csvprovider"
 	"github.com/equilens/equilens/internal/data/validate"
+	"github.com/equilens/equilens/internal/data/xlsx"
 	"github.com/equilens/equilens/internal/report"
 )
 
@@ -54,7 +57,7 @@ func runVersion(args []string, info BuildInfo, streams IO) int {
 
 func runData(ctx context.Context, args []string, streams IO) int {
 	if len(args) == 0 || isHelpArg(args[0]) {
-		fmt.Fprintln(streams.Stdout, "Usage: equilens data validate --provider {csv,json} --path <file> [--kind {prices,fundamentals}] [--calendar {weekdays,skip_gap_check}] [--strict] [--format {table,json}]")
+		fmt.Fprintln(streams.Stdout, "Usage: equilens data validate --provider {csv,json,xlsx} --path <file> [--kind {prices,fundamentals}] [--calendar {weekdays,skip_gap_check}] [--strict] [--format {table,json}]")
 		if len(args) == 0 {
 			return ExitUsageError
 		}
@@ -67,7 +70,7 @@ func runData(ctx context.Context, args []string, streams IO) int {
 
 	fs := flag.NewFlagSet("data validate", flag.ContinueOnError)
 	fs.SetOutput(streams.Stderr)
-	provider := fs.String("provider", "csv", "Data format: csv or json")
+	provider := fs.String("provider", "csv", "Data format: csv, json, or xlsx")
 	path := fs.String("path", "", "Path to market price or fundamental file")
 	kind := fs.String("kind", "prices", "Dataset kind: prices or fundamentals")
 	calendar := fs.String("calendar", "weekdays", "Gap policy: weekdays or skip_gap_check")
@@ -101,14 +104,38 @@ func runData(ctx context.Context, args []string, streams IO) int {
 
 	var res validate.ValidationResult
 	prov := strings.ToLower(strings.TrimSpace(*provider))
+	if prov == "" || (prov == "csv" && strings.EqualFold(filepath.Ext(*path), ".xlsx")) {
+		prov = "xlsx"
+	}
 	dsKind := strings.ToLower(strings.TrimSpace(*kind))
+	readXLSXAsCSV := func() (io.Reader, error) {
+		raw, err := io.ReadAll(f)
+		if err != nil {
+			return nil, err
+		}
+		csvBytes, err := xlsx.ReadFirstSheet(raw)
+		if err != nil {
+			return nil, err
+		}
+		return bytes.NewReader(csvBytes), nil
+	}
 	switch dsKind {
 	case "prices":
-		var pts []byte
-		_ = pts
 		switch prov {
 		case "csv":
 			series, err := csvprovider.ParsePricesCSV(ctx, f)
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens data validate: %v\n", err)
+				return ExitRuntimeError
+			}
+			res = validate.ValidatePrices(filepath.Base(*path), series, cfg)
+		case "xlsx":
+			r, err := readXLSXAsCSV()
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens data validate: %v\n", err)
+				return ExitRuntimeError
+			}
+			series, err := csvprovider.ParsePricesCSV(ctx, r)
 			if err != nil {
 				fmt.Fprintf(streams.Stderr, "equilens data validate: %v\n", err)
 				return ExitRuntimeError
@@ -122,7 +149,7 @@ func runData(ctx context.Context, args []string, streams IO) int {
 			}
 			res = validate.ValidatePrices(filepath.Base(*path), series, cfg)
 		default:
-			fmt.Fprintf(streams.Stderr, "equilens data validate: unknown provider %q (use csv or json)\n", *provider)
+			fmt.Fprintf(streams.Stderr, "equilens data validate: unknown provider %q (use csv, json, or xlsx)\n", *provider)
 			return ExitUsageError
 		}
 	case "fundamentals":
@@ -141,8 +168,20 @@ func runData(ctx context.Context, args []string, streams IO) int {
 				return ExitRuntimeError
 			}
 			res = validate.ValidateFundamentals(filepath.Base(*path), *fund, cfg)
+		case "xlsx":
+			r, err := readXLSXAsCSV()
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens data validate: %v\n", err)
+				return ExitRuntimeError
+			}
+			fund, err := csvprovider.ParseFundamentalsCSV(ctx, r)
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens data validate: %v\n", err)
+				return ExitRuntimeError
+			}
+			res = validate.ValidateFundamentals(filepath.Base(*path), *fund, cfg)
 		default:
-			fmt.Fprintf(streams.Stderr, "equilens data validate: unknown provider %q (use csv or json)\n", *provider)
+			fmt.Fprintf(streams.Stderr, "equilens data validate: unknown provider %q (use csv, json, or xlsx)\n", *provider)
 			return ExitUsageError
 		}
 	default:
@@ -240,7 +279,7 @@ func runExplain(args []string, streams IO) int {
 	return ExitOK
 }
 
-func runUI(args []string, streams IO) int {
+func runUI(args []string, info BuildInfo, streams IO) int {
 	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
 	fs.SetOutput(streams.Stderr)
 	addr := fs.String("addr", "127.0.0.1:8080", "Loopback bind address for local Web UI")
@@ -255,7 +294,7 @@ func runUI(args []string, streams IO) int {
 	cfg := config.DefaultServerConfig().Server
 	cfg.Addr = *addr
 	cfg.ServeUI = true
-	srv, err := api.New(api.Options{Config: cfg})
+	srv, err := api.New(api.Options{Config: cfg, SoftwareVersion: info.Version})
 	if err != nil {
 		fmt.Fprintf(streams.Stderr, "equilens ui: %v\n", err)
 		return ExitRuntimeError
@@ -283,7 +322,7 @@ func openBrowser(url string, streams IO) {
 	}
 }
 
-func runServe(args []string, streams IO) int {
+func runServe(args []string, info BuildInfo, streams IO) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(streams.Stderr)
 	cfgPath := fs.String("config", "", "Server YAML configuration path")
@@ -312,7 +351,7 @@ func runServe(args []string, streams IO) int {
 		return ExitUsageError
 	}
 	scfg.Server.Addr = bind
-	srv, err := api.New(api.Options{Config: scfg.Server, ReadTimeout: *readTimeout, WriteTimeout: *writeTimeout, ShutdownTimeout: *shutdownTimeout})
+	srv, err := api.New(api.Options{Config: scfg.Server, SoftwareVersion: info.Version, ReadTimeout: *readTimeout, WriteTimeout: *writeTimeout, ShutdownTimeout: *shutdownTimeout})
 	if err != nil {
 		fmt.Fprintf(streams.Stderr, "equilens serve: %v\n", err)
 		return ExitUsageError

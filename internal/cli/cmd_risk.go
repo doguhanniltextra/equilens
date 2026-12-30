@@ -52,6 +52,9 @@ func runRisk(parentCtx context.Context, args []string, info BuildInfo, streams I
 	rf := fs.Float64("rf", 0, "Per-period constant risk-free rate")
 	periodsPerYear := fs.Int("periods-per-year", 252, "Annualization factor for ratios")
 	scenarioName := fs.String("scenario", "", "Named stress scenario")
+	factorStr := fs.String("factor", "", "Comma-separated factor shocks (e.g. equity=-0.20,rates=100bps or market=-10%)")
+	betasStr := fs.String("betas", "", "Optional comma-separated factor betas (e.g. AAA:equity=1.2,BBB:equity=0.8)")
+	betaSource := fs.String("beta-source", "custom", "Beta source label for factor stress")
 	startStr := fs.String("start", "", "Historical stress start date (YYYY-MM-DD)")
 	endStr := fs.String("end", "", "Historical stress end date (YYYY-MM-DD)")
 	reverse := fs.Bool("reverse", false, "Run reverse stress test")
@@ -435,6 +438,48 @@ func runRisk(parentCtx context.Context, args []string, info BuildInfo, streams I
 				},
 				Note: rs.Note,
 			})
+		} else if strings.TrimSpace(*factorStr) != "" {
+			shocks, err := parseFactorShocks(*factorStr)
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens risk stress --factor: %v\n", err)
+				return ExitUsageError
+			}
+			betas, source, err := parseFactorBetas(*betasStr, inputs.Tickers, shocks, *betaSource)
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens risk stress --betas: %v\n", err)
+				return ExitUsageError
+			}
+			name := *scenarioName
+			if name == "" {
+				name = "factor_stress"
+			}
+			fsRes, err := risk.RunFactorStress(name, inputs.Tickers, inputs.Weights, shocks, betas, source, *portValue)
+			if err != nil {
+				fmt.Fprintf(streams.Stderr, "equilens risk stress --factor: %v\n", err)
+				return ExitRuntimeError
+			}
+			rep.Warnings = append(rep.Warnings, fsRes.Warnings...)
+			rows := make([][]string, len(inputs.Tickers))
+			for i, tk := range inputs.Tickers {
+				rows[i] = []string{tk, fmt.Sprintf("%.4f", inputs.Weights[i]), fmt.Sprintf("%.6f", fsRes.AssetImpacts[tk])}
+			}
+			rep.ExtraSections = append(rep.ExtraSections, report.Section{
+				ID:        "stress",
+				Title:     "Factor Stress Test",
+				Available: true,
+				Metrics: []report.MetricRow{
+					{Label: "Scenario", Value: fsRes.ScenarioName},
+					{Label: "Beta Source", Value: fsRes.BetaSource},
+					{Label: "Portfolio Return", Value: fmt.Sprintf("%.4f", fsRes.PortfolioReturn)},
+					{Label: "Portfolio Loss", Value: fmt.Sprintf("%.4f", fsRes.PortfolioLoss)},
+					{Label: "Loss Monetary", Value: fmt.Sprintf("%.2f", fsRes.LossMonetary)},
+				},
+				Table: &report.TableData{
+					Columns: []string{"Ticker", "Weight", "Impact"},
+					Rows:    rows,
+				},
+				Note: fsRes.Note,
+			})
 		} else {
 			sd := inputs.Provenance.StartDate
 			ed := inputs.Provenance.EndDate
@@ -522,4 +567,78 @@ func parseFloatCSV(s string) ([]float64, error) {
 		return nil, fmt.Errorf("empty list")
 	}
 	return out, nil
+}
+
+func parseFactorShocks(s string) ([]risk.FactorShock, error) {
+	parts := strings.Split(s, ",")
+	shocks := make([]risk.FactorShock, 0, len(parts))
+	for _, p := range parts {
+		item := strings.TrimSpace(p)
+		if item == "" {
+			continue
+		}
+		eq := strings.IndexByte(item, '=')
+		if eq <= 0 || eq == len(item)-1 {
+			return nil, fmt.Errorf("invalid factor shock %q (expected factor=value[%%|bps])", item)
+		}
+		name := strings.TrimSpace(item[:eq])
+		rawVal := strings.TrimSpace(item[eq+1:])
+		unit := risk.ShockFraction
+		switch {
+		case strings.HasSuffix(strings.ToLower(rawVal), "bps"):
+			unit = risk.ShockBps
+			rawVal = strings.TrimSpace(rawVal[:len(rawVal)-3])
+		case strings.HasSuffix(rawVal, "%"):
+			unit = risk.ShockPercent
+			rawVal = strings.TrimSpace(rawVal[:len(rawVal)-1])
+		}
+		val, err := strconv.ParseFloat(rawVal, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid shock value %q for factor %q: %w", item[eq+1:], name, err)
+		}
+		shocks = append(shocks, risk.FactorShock{Factor: name, Value: val, Unit: unit})
+	}
+	if len(shocks) == 0 {
+		return nil, fmt.Errorf("no factor shocks provided")
+	}
+	return shocks, nil
+}
+
+func parseFactorBetas(s string, tickers []string, shocks []risk.FactorShock, betaSource string) (map[string]map[string]float64, string, error) {
+	betas := make(map[string]map[string]float64, len(tickers))
+	if strings.TrimSpace(s) == "" {
+		for _, tk := range tickers {
+			m := make(map[string]float64, len(shocks))
+			for _, sh := range shocks {
+				m[sh.Factor] = 1.0
+			}
+			betas[tk] = m
+		}
+		return betas, "unit_default", nil
+	}
+	for _, part := range strings.Split(s, ",") {
+		item := strings.TrimSpace(part)
+		if item == "" {
+			continue
+		}
+		colon := strings.IndexByte(item, ':')
+		eq := strings.IndexByte(item, '=')
+		if colon <= 0 || eq <= colon+1 || eq == len(item)-1 {
+			return nil, "", fmt.Errorf("invalid beta mapping %q (expected TICKER:factor=value)", item)
+		}
+		tk := strings.TrimSpace(item[:colon])
+		fac := strings.TrimSpace(item[colon+1 : eq])
+		val, err := strconv.ParseFloat(strings.TrimSpace(item[eq+1:]), 64)
+		if err != nil {
+			return nil, "", fmt.Errorf("invalid beta value %q: %w", item, err)
+		}
+		if betas[tk] == nil {
+			betas[tk] = make(map[string]float64)
+		}
+		betas[tk][fac] = val
+	}
+	if betaSource == "" {
+		betaSource = "custom"
+	}
+	return betas, betaSource, nil
 }

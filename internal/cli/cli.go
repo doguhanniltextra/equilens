@@ -129,10 +129,12 @@ func Run(ctx context.Context, args []string, info BuildInfo, streams IO) int {
 		return runData(sigCtx, rest, streams)
 	case "explain":
 		return runExplain(rest, streams)
+	case "tools":
+		return runTools(rest, streams)
 	case "ui":
-		return runUI(rest, streams)
+		return runUI(rest, info, streams)
 	case "serve":
-		return runServe(rest, streams)
+		return runServe(rest, info, streams)
 	case "help":
 		printRootHelp(streams.Stdout)
 		return ExitOK
@@ -153,16 +155,23 @@ Usage:
   equilens <command> [subcommand] [flags]
 
 Commands:
-  value           Run equity valuation from YAML config (DCF, football field, report)
+  value           Run equity valuation from YAML config (DCF, football field, sensitivity, MC, batch)
   risk            Run portfolio risk analysis and dashboard
     var           Compute VaR and Expected Shortfall (historical, parametric, cornish_fisher, monte_carlo)
     backtest      Run out-of-sample rolling VaR backtest (Kupiec, Christoffersen, Basel zone)
-    stress        Run historical replay, factor shocks, or bounded reverse stress
+    stress        Run historical replay, factor shocks (--factor), or bounded reverse stress (--reverse)
     drawdown      Compute underwater curve and deterministic top-N drawdown episodes
     ratios        Compute Sharpe, Sortino, Treynor, Calmar, tracking error, information ratio
     attribution   Compute Euler marginal/component volatility and parametric VaR attribution
     rebalance     Simulate drifting weights with transaction-cost rebalancing
-  data validate   Validate CSV/JSON market prices or fundamentals
+  tools           Run quick standalone calculators (table or json output)
+    compound        Monthly-compounded savings projection with optional real balance
+    real-return     Fisher real return against one or more benchmark rates
+    multiples       Quick P/E, P/B, EV/EBITDA comparison vs peer median
+    dividend-income Dividend yield, gross/net schedule, optional Gordon DDM
+    pnl             Multi-lot weighted-average cost and P&L summary
+    concentration   Single-name and top-3 portfolio concentration check
+  data validate   Validate CSV/JSON/XLSX market prices or fundamentals
   explain         Inspect a saved JSON report (trace, assumptions, warnings, hashes)
   ui              Start the local HTTP API and UI landing page (loopback only)
   serve           Start the configured HTTP API server
