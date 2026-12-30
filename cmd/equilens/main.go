@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Command equilens is the entry point for the Equilens command-line program.
 package main
 

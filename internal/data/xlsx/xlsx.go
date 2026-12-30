@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package xlsx converts the first worksheet of an XLSX workbook into CSV bytes
 // using only the Go standard library without extracting files to disk.
 package xlsx

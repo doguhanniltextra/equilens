@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package stats provides numerically stable, finance-agnostic statistical
 // primitives for Equilens valuation, risk, portfolio, and simulation packages.
 //

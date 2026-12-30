@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package linalg provides dense matrix, covariance, Cholesky factorization,
 // symmetry/PSD validation, and transparent PSD repair primitives for Equilens.
 //

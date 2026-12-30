@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package dist provides continuous probability distribution helpers (Normal,
 // Student-t, and Chi-square) for Equilens valuation, risk, and backtesting.
 //

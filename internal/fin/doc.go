@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package fin contains transport-neutral financial domain types shared by
 // Equilens data, valuation, risk, and portfolio packages.
 //

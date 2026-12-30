@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright 2026 doguhanniltextra
+# SPDX-License-Identifier: Apache-2.0
+
 set -eu
 
 version=${VERSION:-dev}

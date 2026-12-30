@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package config defines typed configuration schemas, enumerations,
 // non-shared default constructors, and structured validation error types for
 // Equilens valuation runs, risk runs, and server deployments.

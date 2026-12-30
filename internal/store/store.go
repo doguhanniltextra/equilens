@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package store defines persistence interfaces and adapters for API runs and
 // imported datasets.
 package store

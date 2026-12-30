@@ -1,3 +1,8 @@
+/**
+ * Copyright 2026 doguhanniltextra
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useEffect, useState } from 'react';
 import { DataTable, fmt, GrowthChart, pctBadge, PortfolioWeightBar } from './Charts';
 

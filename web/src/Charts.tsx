@@ -1,3 +1,8 @@
+/**
+ * Copyright 2026 doguhanniltextra
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useState } from 'react';
 
 export function fmt(n: number | null | undefined, digits = 2): string {

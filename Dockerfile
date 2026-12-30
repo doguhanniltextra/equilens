@@ -1,4 +1,7 @@
 # syntax=docker/dockerfile:1.7
+# Copyright 2026 doguhanniltextra
+# SPDX-License-Identifier: Apache-2.0
+
 FROM node:20-alpine AS ui-build
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./

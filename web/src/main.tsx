@@ -1,3 +1,8 @@
+/**
+ * Copyright 2026 doguhanniltextra
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';

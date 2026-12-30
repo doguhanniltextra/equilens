@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package parallel provides bounded context-aware batch execution. It keeps
 // result and error slots indexed by input position and never returns results
 // in worker completion order.

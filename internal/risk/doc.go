@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package risk implements statistical building blocks for portfolio risk analysis:
 // simple and log returns, calendar alignment with diagnosed forward-fill, horizon
 // aggregation, historical/EWMA/rolling/OHLC volatility estimators, OLS and rolling

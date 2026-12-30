@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package cli implements the Equilens command-line interface as a thin
 // orchestration layer over config, data, valuation, risk, portfolio, and report.
 //

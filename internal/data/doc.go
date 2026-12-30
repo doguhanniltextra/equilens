@@ -1,3 +1,6 @@
+// Copyright 2026 doguhanniltextra
+// SPDX-License-Identifier: Apache-2.0
+
 // Package data defines the format-independent DataProvider contract and shared
 // data-layer errors for Equilens.
 //
